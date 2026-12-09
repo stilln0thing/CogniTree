@@ -4,10 +4,11 @@ registry.py — Tool registry and OpenAI tool schema exporter.
 
 import json
 from typing import Dict, Any, List
+from python_backend.tools.knowledge_base import search_knowledge_base
 from python_backend.tools.read_file import read_file
-from python_backend.tools.write_file import write_file
-from python_backend.tools.web_search import web_search
 from python_backend.tools.run_local_python_script import run_local_python_script
+from python_backend.tools.web_search import web_search
+from python_backend.tools.write_file import write_file
 
 
 # Available tool mapping
@@ -15,7 +16,8 @@ TOOL_MAP = {
     "read_file": read_file,
     "write_file": write_file,
     "web_search": web_search,
-    "run_local_python_script": run_local_python_script
+    "run_local_python_script": run_local_python_script,
+    "search_knowledge_base": search_knowledge_base,
 }
 
 # OpenAI Tool Schemas passed to model
@@ -75,6 +77,21 @@ OPENAI_TOOL_SCHEMAS = [
                     "code_str": {"type": "string", "description": "Python code to execute."}
                 },
                 "required": ["code_str"]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "search_knowledge_base",
+            "description": "Searches local workspace knowledge files using hybrid RAG.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string", "description": "Search query string."},
+                    "top_k": {"type": "integer", "description": "Number of chunks to return (default 4)."}
+                },
+                "required": ["query"]
             }
         }
     }

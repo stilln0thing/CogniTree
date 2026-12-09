@@ -8,8 +8,12 @@ class DecisionTreeCanvas {
     this.root      = document.getElementById('tree-svg-root');
     this.container = document.getElementById(containerId);
 
-    this.nodes      = [];   // { id, label, parentId, x, y }
-    this.activeId   = null;
+    this.nodes     = [];   // { id, label, parentId, x, y }
+    this.activeId  = null;
+
+    // Node sizing used by the layout pass
+    this.NODE_STEP_X = 130;
+    this.NODE_STEP_Y = 90;
 
     // Pan state
     this.panX = 40;
@@ -22,12 +26,12 @@ class DecisionTreeCanvas {
   // ── Public API ────────────────────────────────────────────────────────────
 
   addNode(id, label, parentId = null) {
-    const pos = this._calcPosition(parentId);
+    // Ignore duplicate ids (e.g. a re-render race).
+    if (this.nodes.some(n => n.id === id)) return;
+    if (parentId && !this.nodes.some(n => n.id === parentId)) parentId = null;
 
-    const node = { id, label, parentId, x: pos.x, y: pos.y };
-    this.nodes.push(node);
+    this.nodes.push({ id, label, parentId, x: 0, y: 0 });
     this.activeId = id;
-
     this._render();
   }
 
@@ -40,37 +44,54 @@ class DecisionTreeCanvas {
     this._updateTransform();
   }
 
-  // ── Positioning ──────────────────────────────────────────────────────────
+  // ── Layout ────────────────────────────────────────────────────────────────
 
-  _calcPosition(parentId) {
-    const NODE_W  = 100;
-    const NODE_H  = 60;
-    const PAD_X   = 20;
+  _layout() {
+    const byId = new Map(this.nodes.map(n => [n.id, n]));
+    const children = new Map();
+    const roots = [];
 
-    if (!parentId && this.nodes.length === 0) {
-      return { x: 110, y: 30 };
+    for (const node of this.nodes) {
+      if (node.parentId && byId.has(node.parentId)) {
+        if (!children.has(node.parentId)) children.set(node.parentId, []);
+        children.get(node.parentId).push(node);
+      } else {
+        node.parentId = null;
+        roots.push(node);
+      }
     }
 
-    if (!parentId) {
-      // Chain vertically from last root node
-      const last = this.nodes[this.nodes.length - 1];
-      return { x: last.x, y: last.y + NODE_H + PAD_X };
-    }
+    const placed = new Set();
+    const place = (node, x, y) => {
+      if (!node || placed.has(node.id)) return;
+      placed.add(node.id);
+      node.x = x;
+      node.y = y;
 
-    const parent   = this.nodes.find(n => n.id === parentId);
-    const siblings = this.nodes.filter(n => n.parentId === parentId);
-    const idx      = siblings.length;
+      const kids = children.get(node.id) || [];
+      const totalWidth = (kids.length - 1) * this.NODE_STEP_X;
+      kids.forEach((kid, i) => {
+        place(kid, x - totalWidth / 2 + i * this.NODE_STEP_X, y + this.NODE_STEP_Y);
+      });
+    };
 
-    const totalW    = (siblings.length + 1) * (NODE_W + PAD_X) - PAD_X;
-    const startX    = parent.x - totalW / 2 + (NODE_W + PAD_X) * idx;
+    let rootY = 30;
+    roots.forEach(root => {
+      place(root, 110, rootY);
+      rootY += this.NODE_STEP_Y + 20;
+    });
 
-    return { x: startX + NODE_W / 2, y: parent.y + NODE_H + PAD_X };
+    // Any disconnected cycle nodes still get a position.
+    this.nodes.forEach((node, i) => {
+      if (!placed.has(node.id)) place(node, 110, rootY + i * this.NODE_STEP_Y);
+    });
   }
 
   // ── Rendering ────────────────────────────────────────────────────────────
 
   _render() {
     if (!this.root) return;
+    this._layout();
     this.root.innerHTML = '';
 
     // 1. Draw bezier paths first (behind nodes)
@@ -92,12 +113,10 @@ class DecisionTreeCanvas {
       const g = document.createElementNS('http://www.w3.org/2000/svg', 'g');
       g.setAttribute('transform', `translate(${node.x},${node.y})`);
 
-      // Node dot (circle)
       const circle = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
       circle.setAttribute('r', '8');
       circle.setAttribute('class', isActive ? 'c-node-dot active' : 'c-node-dot');
 
-      // Label
       const text = document.createElementNS('http://www.w3.org/2000/svg', 'text');
       text.setAttribute('x', '14');
       text.setAttribute('y', '4');

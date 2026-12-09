@@ -18,7 +18,7 @@ Traditional AI assistants force users into linear, fragile chat threads where co
 - 🌿 **Interactive Decision Tree Canvas**: Explore multiple parallel lines of reasoning on an interactive SVG canvas with smooth cubic Bezier connectors. Time-travel rewind to any previous turn and fork new branches instantaneously.
 - 🦙 **100% Free Local Execution**: Native out-of-the-box support for Ollama models (`qwen2.5:7b`, `llama3.2`, `mistral`) running entirely on your local machine with zero API costs.
 - ✂️ **Dynamic Context Pruning**: Algorithmic compaction that tombstones failed tool retries, truncates bulky outputs, and hierarchically summarizes historical turns—cutting token costs by over 40%.
-- 🔍 **Hybrid pgvector RAG & Reranking**: Enterprise retrieval combining pgvector cosine similarity with keyword search via Reciprocal Rank Fusion (RRF).
+- 🔍 **Hybrid RAG & Reranking**: Local hybrid retrieval combining vector similarity with keyword search via Reciprocal Rank Fusion (RRF), with an optional PostgreSQL + pgvector production backend.
 - 🛡️ **Zero-Crash Stateful Checkpointing**: Durable persistence powered by `AsyncSqliteSaver` (with zero-configuration local fallback) preserving complete execution histories across application restarts.
 - 🔒 **Defense-in-Depth Security**: Cross-platform path jailing (`is_path_safe`), AST static code analysis (`check_python_ast`), and DLP secret masking (`sanitize_output`).
 
@@ -82,7 +82,8 @@ Decomposes complex user requests into discrete, observable steps:
 - **SHA-256 Block Summarization**: Progressively summarizes historical conversation blocks and caches summaries using deterministic SHA-256 keys.
 
 ### 3. Hybrid RAG with Reciprocal Rank Fusion (RRF)
-- **Vector Store**: Cosine similarity vector retrieval for document chunking.
+- **Default local store**: Deterministic hashed bag-of-words embeddings over `AGENT_KB_DIR`; no API or database required.
+- **Optional pgvector backend**: Swap the local store for PostgreSQL + pgvector for production-scale retrieval.
 - **Reciprocal Rank Fusion (RRF)**: Merges lexical keyword search and vector ranking lists:
   $$RRF(d) = \sum_{m \in M} \frac{1}{60 + \text{rank}_m(d)}$$
 
@@ -99,7 +100,7 @@ Decomposes complex user requests into discrete, observable steps:
 | `web_search` | Live internet search via DuckDuckGo / ddgs |
 | `run_local_python_script` | Subprocess Python execution with AST code checking and subprocess isolation |
 | `read_file` / `write_file` | Filesystem operations strictly jailed to `AGENT_WORK_DIR` |
-| `SimpleVectorStore` | Cosine similarity vector search combined with keyword retrieval |
+| `search_knowledge_base` | Hybrid vector + keyword retrieval over `AGENT_KB_DIR` |
 
 ### 🔒 Defense-in-Depth Guardrails (`security.py`)
 - **Workspace Path Jail (`is_path_safe`)**: Confines all file operations strictly inside `AGENT_WORK_DIR`.
@@ -142,6 +143,59 @@ Open **`http://localhost:8765/ui`** in your browser!
 
 ---
 
+## ⚙️ Configuration
+
+Configuration is loaded automatically at startup (highest priority first):
+
+1. Environment variables already set in your shell
+2. `.env` in the project root (copy from [`.env.example`](.env.example))
+3. `config.json` in the project root (copy from [`config.template.json`](config.template.json))
+
+Key settings:
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `OPENAI_API_KEY` | empty | Use OpenAI Cloud when set; otherwise local Ollama |
+| `MODEL` | `gpt-4o-mini` | Cloud model name |
+| `OLLAMA_HOST` / `OLLAMA_MODEL` | `localhost:11434/v1` / `qwen2.5:7b` | Local model endpoint |
+| `AGENT_WORK_DIR` | `./workspace` | Filesystem jail for file tools |
+| `AGENT_KB_DIR` | `./workspace/knowledge` | Local RAG knowledge folder (`.md` / `.txt`) |
+| `CHECKPOINT_DB` | `python_backend/storage/checkpoints.sqlite` | Durable LangGraph checkpoints |
+| `PORT` | `8765` | HTTP/WebSocket port |
+| `CORS_ORIGINS` | `*` | Comma-separated allowed browser origins |
+
+### Local Knowledge Base (RAG)
+
+Drop `.md` or `.txt` files into `workspace/knowledge/`. The agent can then call the
+`search_knowledge_base` tool; retrieval is hybrid vector + keyword search fused with
+Reciprocal Rank Fusion. No external embedding API or database is required.
+
+---
+
+## 🧪 Testing
+
+```bash
+source .venv/bin/activate
+pip install -r requirements.txt
+python -m pytest -q
+```
+
+The suite covers security guardrails, context pruning, hybrid RAG, token telemetry,
+the tool-call loop, planner injection, and checkpoint-based branching. LLM calls are
+faked in tests, so no network or Ollama is required.
+
+---
+
+## 🔒 Security Trust Model
+
+The guardrails are **defense-in-depth, not a hardened sandbox**. They block common
+accidents and prompt-injected actions (path traversal/symlink escape, dangerous AST
+nodes, obvious process/socket primitives, hard-coded secret leaks). Do not run
+untrusted code or expose the server to the public internet without an OS-level
+sandbox (container, VM, seccomp, or similar).
+
+---
+
 ## 📋 Tech Stack
 
 | Layer | Technologies |
@@ -150,7 +204,7 @@ Open **`http://localhost:8765/ui`** in your browser!
 | **Backend Gateway** | FastAPI, Uvicorn, Pydantic v2, WebSockets, Server-Sent Events (SSE) |
 | **Agent Core** | LangGraph, LangChain Core, OpenAI Python SDK |
 | **Local LLM Engine** | Ollama (`qwen2.5:7b`), AsyncOpenAI client compatibility |
-| **Data & Retrieval** | PostgreSQL 16, pgvector, aiosqlite, AsyncSqliteSaver, RRF Fusion |
+| **Data & Retrieval** | Durable SQLite checkpoints (LangGraph), local hybrid RAG, optional PostgreSQL + pgvector, RRF Fusion |
 | **Security & Utilities** | AST Static Analysis, Subprocess Isolation, DLP Regex Masking, DuckDuckGo Search |
 
 ---

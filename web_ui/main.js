@@ -3,7 +3,11 @@
 'use strict';
 
 // ── Config ──────────────────────────────────────────────────────────────────
-const WS_URL      = `ws://${window.location.hostname || 'localhost'}:8765/ws`;
+// Derive the socket URL from the page so HTTPS/proxied deployments work too.
+const WS_PROTOCOL = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+const WS_HOST     = window.location.hostname || 'localhost';
+const WS_PORT     = window.location.port || '8765';
+const WS_URL      = `${WS_PROTOCOL}//${WS_HOST}:${WS_PORT}/ws`;
 const createThreadId = () => window.crypto?.randomUUID?.()
   || `thread-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 let THREAD_ID = createThreadId();
@@ -32,11 +36,17 @@ const canvasEmpty      = document.getElementById('canvas-empty');
 let socket              = null;
 let isConnected         = false;
 let currentAssistantEl  = null;   // The .msg-bubble div being streamed into
-let currentToolCards    = {};     // keyed by tool name, value is {card, bodyEl, statusEl}
+let currentThinkingEl   = null;   // Animated dots shown before the first token
+let currentAssistantRaw = '';     // Raw markdown accumulated for the active bubble
+let currentToolCards    = {};     // keyed by tool call id, value is {card, bodyEl, statusEl}
 let greetingVisible     = true;
-// Tracks active thread and last checkpoint for time-travel branching
+// Tracks active thread and the leaf node used as the parent of the next message.
 let activeThreadId      = THREAD_ID;
-let currentCheckpointId = null;   // node id of the last canvas node (= checkpoint key passed to backend)
+let activeLeafNodeId    = null;
+// Maps canvas node id -> { threadId, checkpointId } once its turn completes.
+const nodeMeta          = {};
+// The node created by the most recent send; the matching "done" event fills its meta.
+let pendingNodeId       = null;
 
 // ── Navigation ────────────────────────────────────────────────────────────────
 function showChat() {
@@ -81,10 +91,14 @@ function resetChat() {
   greeting.style.display = '';
   greetingVisible = true;
   currentAssistantEl = null;
+  currentThinkingEl = null;
+  currentAssistantRaw = '';
   currentToolCards = {};
   // Reset branch tracking so the new thread starts fresh
-  activeThreadId      = THREAD_ID;
-  currentCheckpointId = null;
+  activeThreadId   = THREAD_ID;
+  activeLeafNodeId = null;
+  pendingNodeId    = null;
+  Object.keys(nodeMeta).forEach((key) => delete nodeMeta[key]);
   if (window.treeCanvas) window.treeCanvas.reset();
   if (canvasEmpty) canvasEmpty.style.display = '';
 }
@@ -115,7 +129,7 @@ promptInput.addEventListener('keydown', (e) => {
   }
 });
 
-sendBtn.addEventListener('click', sendMessage);
+sendBtn.addEventListener('click', () => sendMessage());
 
 function updateSendBtn() {
   sendBtn.disabled = promptInput.value.trim() === '' || !isConnected;
@@ -176,17 +190,17 @@ function handleServerMessage(data) {
       break;
 
     case 'tool_start':
-      // payload: { name, args }
+      // payload: { name, args, call_id }
       onToolStart(data.payload || {});
       break;
 
     case 'tool_done':
-      // payload: { name, result }
+      // payload: { name, result, call_id, error }
       onToolEnd(data.payload || {});
       break;
 
     case 'done':
-      onDone();
+      onDone(data);
       break;
 
     case 'error':
@@ -200,8 +214,10 @@ function handleServerMessage(data) {
 
 function onToken(text) {
   ensureAssistantBubble();
-  // Append token text to current bubble
-  currentAssistantEl.textContent += text;
+  clearThinking();
+  // Accumulate raw text; render markdown when the turn completes.
+  currentAssistantRaw += text;
+  currentAssistantEl.textContent = currentAssistantRaw;
   scrollToBottom();
 }
 
@@ -209,50 +225,81 @@ function onToolStart(payload) {
   const toolName  = payload.name || 'unknown_tool';
   // Backend sends `args` for tool input
   const toolInput = payload.args ? JSON.stringify(payload.args, null, 2) : '';
+  const cardKey   = payload.call_id || toolName;
 
   ensureAssistantBubble();
+  clearThinking();
 
   const card = buildToolCard(toolName, toolInput, 'running');
   currentAssistantEl.parentElement.appendChild(card.el);
 
-  currentToolCards[toolName] = card;
+  currentToolCards[cardKey] = card;
   scrollToBottom();
 }
 
 function onToolEnd(payload) {
   const toolName = payload.name || 'unknown_tool';
+  const cardKey  = payload.call_id || toolName;
   // Backend sends `result` for tool output
   const output   = payload.result ?? payload.output ?? '';
   const isError  = payload.error === true;
 
-  const card = currentToolCards[toolName];
+  const card = currentToolCards[cardKey];
   if (card) {
     card.statusEl.textContent = isError ? 'error' : 'done';
     card.statusEl.className   = `tool-card-status ${isError ? 'error' : 'done'}`;
     if (output) {
       card.bodyEl.textContent = typeof output === 'string' ? output : JSON.stringify(output, null, 2);
     }
-    delete currentToolCards[toolName];
+    delete currentToolCards[cardKey];
   }
   scrollToBottom();
 }
 
-function onDone() {
+function onDone(data) {
+  clearThinking();
+  // Render accumulated markdown once streaming is complete.
+  if (currentAssistantEl && currentAssistantRaw) {
+    currentAssistantEl.classList.add('rendered');
+    currentAssistantEl.innerHTML = renderMarkdown(currentAssistantRaw);
+  }
+
+  // Record the real LangGraph checkpoint for this node so it can be branched later.
+  if (pendingNodeId && data) {
+    nodeMeta[pendingNodeId] = {
+      threadId: data.thread_id || activeThreadId,
+      checkpointId: data.checkpoint_id || null,
+    };
+    activeLeafNodeId = pendingNodeId;
+  }
+
   currentAssistantEl = null;
+  currentAssistantRaw = '';
+  pendingNodeId = null;
   scrollToBottom();
 }
 
 function onError(message) {
   ensureAssistantBubble();
+  clearThinking();
   const errEl = document.createElement('div');
   errEl.style.cssText = 'margin-top:.5rem;padding:.5rem .75rem;border-radius:8px;background:rgba(248,113,113,.1);border:1px solid rgba(248,113,113,.25);color:#f87171;font-size:.8125rem;font-family:var(--font-mono)';
   errEl.textContent = `Error: ${message}`;
   currentAssistantEl.parentElement.appendChild(errEl);
   currentAssistantEl = null;
+  currentAssistantRaw = '';
+  pendingNodeId = null;
   scrollToBottom();
 }
 
 // ── DOM helpers ───────────────────────────────────────────────────────────────
+function clearThinking() {
+  if (currentThinkingEl) {
+    currentThinkingEl.remove();
+    currentThinkingEl = null;
+  }
+}
+
 function ensureAssistantBubble() {
   if (currentAssistantEl) return;
   hideGreeting();
@@ -273,7 +320,7 @@ function ensureAssistantBubble() {
   const bubble = document.createElement('div');
   bubble.className = 'msg-bubble';
 
-  // Show thinking dots initially
+  // Show thinking dots until the first token/tool arrives (cleared by clearThinking).
   const thinking = document.createElement('div');
   thinking.className = 'msg-thinking';
   thinking.innerHTML = '<span></span><span></span><span></span>';
@@ -285,13 +332,45 @@ function ensureAssistantBubble() {
   group.appendChild(row);
   messageStream.appendChild(group);
 
-  // Once text starts flowing, remove the thinking dots
-  const originalAppend = bubble.textContent;
-  bubble.textContent = '';
-  thinking.remove();
-
+  currentThinkingEl = thinking;
   currentAssistantEl = bubble;
+  currentAssistantRaw = '';
   scrollToBottom();
+}
+
+// ── Minimal, safe markdown renderer ───────────────────────────────────────────
+// Escapes HTML first, then applies a small subset: fenced code, inline code,
+// bold, headings, and line breaks. Good enough for chat output, XSS-safe.
+function escapeHtml(text) {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function renderMarkdown(raw) {
+  const escaped = escapeHtml(raw);
+  const parts = escaped.split(/```/);
+  let html = '';
+  parts.forEach((part, index) => {
+    if (index % 2 === 1) {
+      // Fenced code block: drop an optional language line, keep the code.
+      const newline = part.indexOf('\n');
+      const code = newline >= 0 ? part.slice(newline + 1) : part;
+      html += `<pre class="md-code"><code>${code.replace(/\n$/, '')}</code></pre>`;
+    } else {
+      let text = part
+        .replace(/`([^`]+)`/g, '<code class="md-inline">$1</code>')
+        .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+        .replace(/^###\s+(.+)$/gm, '<h4>$1</h4>')
+        .replace(/^##\s+(.+)$/gm, '<h3>$1</h3>')
+        .replace(/^#\s+(.+)$/gm, '<h3>$1</h3>');
+      html += text.replace(/\n/g, '<br>');
+    }
+  });
+  return html;
 }
 
 function buildToolCard(toolName, inputText, initialStatus) {
@@ -380,35 +459,37 @@ function scrollToBottom() {
 }
 
 // ── Send message ──────────────────────────────────────────────────────────────
-function sendMessage(overrideText, overrideThreadId, overrideCheckpointId) {
-  const text     = overrideText    !== undefined ? overrideText    : promptInput.value.trim();
-  const threadId = overrideThreadId !== undefined ? overrideThreadId : activeThreadId;
-  const checkId  = overrideCheckpointId !== undefined ? overrideCheckpointId : currentCheckpointId;
+function sendMessage(overrideText, options = {}) {
+  const text         = (typeof overrideText === 'string') ? overrideText : promptInput.value.trim();
+  const threadId     = options.threadId || activeThreadId;
+  const branchFrom   = options.branchFrom || null;
+  const parentNodeId = (options.parentNodeId !== undefined) ? options.parentNodeId : activeLeafNodeId;
 
   if (!text || !isConnected) return;
 
   appendUserMessage(text);
 
-  // Add node to decision tree canvas; track its id as the active checkpoint
+  // Add a node to the decision tree canvas. The real checkpoint id is filled in
+  // by the "done" event once the turn completes (see onDone).
+  let nodeId = null;
   if (window.treeCanvas) {
-    const nodeId   = Date.now().toString();
-    const parentId = checkId || null;
-    window.treeCanvas.addNode(nodeId, text, parentId);
-    currentCheckpointId = nodeId;  // Descendent messages branch from this node
+    nodeId = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    window.treeCanvas.addNode(nodeId, text, parentNodeId);
     if (canvasEmpty) canvasEmpty.style.display = 'none';
   }
 
+  pendingNodeId      = nodeId;
+  activeThreadId     = threadId;
   currentAssistantEl = null;
+  currentAssistantRaw = '';
+  clearThinking();
 
-  socket.send(JSON.stringify({
-    type:          'chat',
-    prompt:        text,
-    thread_id:     threadId,
-    checkpoint_id: checkId,
-  }));
+  const payload = { type: 'chat', prompt: text, thread_id: threadId };
+  if (branchFrom) payload.branch_from = branchFrom;
+  socket.send(JSON.stringify(payload));
 
   // Only clear the main textarea if this was a normal (non-branch) send
-  if (overrideText === undefined) {
+  if (typeof overrideText !== 'string') {
     promptInput.value = '';
     promptInput.style.height = 'auto';
     updateSendBtn();
@@ -418,8 +499,15 @@ function sendMessage(overrideText, overrideThreadId, overrideCheckpointId) {
 
 // ── Time-travel node click callback (called by tree.js) ──────────────────────
 window.onNodeSelect = (node) => {
-  // Each branch gets its own LangGraph thread so it never pollutes the original
-  const branchThreadId = 'branch_' + node.id;
+  const meta = nodeMeta[node.id];
+  if (!meta || !meta.checkpointId) {
+    showToast('This turn has no saved checkpoint yet — wait for it to finish.', 'error', 3500);
+    return;
+  }
+
+  // Each branch gets its own fresh LangGraph thread, seeded from the chosen checkpoint.
+  const branchThreadId = `branch-${node.id}-${Date.now()}`;
+  const safeLabel = escapeHtml(node.label || '');
 
   const group = document.createElement('div');
   group.className = 'msg-group';
@@ -436,18 +524,20 @@ window.onNodeSelect = (node) => {
 
   const ttCard = document.createElement('div');
   ttCard.className = 'timetravel-card';
+  const inputId = `branch-input-${node.id}`;
+  const buttonId = `branch-send-${node.id}`;
   ttCard.innerHTML = `
-    <strong>&#9203; Time-traveled</strong> to checkpoint: "${node.label}"<br>
-    <span style="opacity:.7;font-size:.75rem">Branching on thread <code>${branchThreadId}</code> &mdash; type a new prompt below to fork from this state.</span><br><br>
+    <strong>&#9203; Time-traveled</strong> to checkpoint: "${safeLabel}"<br>
+    <span style="opacity:.7;font-size:.75rem">Branching on thread <code>${escapeHtml(branchThreadId)}</code> &mdash; type a new prompt below to fork from this state.</span><br><br>
     <div style="display:flex;gap:.5rem;margin-top:.5rem">
       <input
-        id="branch-input-${node.id}"
+        id="${inputId}"
         type="text"
         placeholder="Ask something from this checkpoint..."
         style="flex:1;padding:.45rem .75rem;border-radius:8px;border:1px solid rgba(255,255,255,.12);background:rgba(255,255,255,.05);color:inherit;font-size:.85rem;outline:none;"
       />
       <button
-        id="branch-send-${node.id}"
+        id="${buttonId}"
         style="padding:.45rem 1rem;border-radius:8px;background:#7c6ee0;color:#fff;border:none;cursor:pointer;font-size:.85rem;font-weight:500;"
       >Branch &#x2192;</button>
     </div>
@@ -460,19 +550,20 @@ window.onNodeSelect = (node) => {
   messageStream.appendChild(group);
   scrollToBottom();
 
-  // Wire the branch prompt input
-  const branchInput = document.getElementById('branch-input-' + node.id);
-  const branchBtn   = document.getElementById('branch-send-' + node.id);
+  const branchInput = document.getElementById(inputId);
+  const branchBtn   = document.getElementById(buttonId);
 
   const fireBranch = () => {
     const branchPrompt = branchInput ? branchInput.value.trim() : '';
     if (!branchPrompt || !isConnected) return;
 
-    // Switch the active context to the new branch thread
-    activeThreadId      = branchThreadId;
-    currentCheckpointId = node.id;
-
-    sendMessage(branchPrompt, branchThreadId, node.id);
+    // Switch the active context to the new branch thread and seed it from the checkpoint.
+    activeThreadId = branchThreadId;
+    sendMessage(branchPrompt, {
+      threadId: branchThreadId,
+      parentNodeId: node.id,
+      branchFrom: { thread_id: meta.threadId, checkpoint_id: meta.checkpointId },
+    });
     if (branchInput) branchInput.value = '';
   };
 

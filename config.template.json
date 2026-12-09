@@ -1,8 +1,13 @@
 {
-  "OPENAI_API_KEY": "your-openai-api-key-here",
-  "MODEL_PLANNER": "gpt-4o-mini",
+  "OPENAI_API_KEY": "",
   "MODEL": "gpt-4o",
+  "MODEL_PLANNER": "gpt-4o-mini",
   "MODEL_SUMMARIZER": "gpt-4o-mini",
-  "DATABASE_URL": "postgresql://postgres:postgres@localhost:5432/cognitree",
-  "AGENT_WORK_DIR": "./workspace"
+  "OLLAMA_HOST": "http://localhost:11434/v1",
+  "OLLAMA_MODEL": "qwen2.5:7b",
+  "AGENT_WORK_DIR": "./workspace",
+  "AGENT_KB_DIR": "./workspace/knowledge",
+  "CHECKPOINT_DB": "./python_backend/storage/checkpoints.sqlite",
+  "CORS_ORIGINS": "*",
+  "PORT": "8765"
 }

@@ -46,3 +46,14 @@ config.json
 *.log
 tmp/
 scratch/
+
+# Test artifacts
+.pytest_cache/
+
+# Durable agent state (created at runtime)
+python_backend/storage/
+
+# Generated agent workspace, but keep the knowledge base tracked
+workspace/*
+!workspace/knowledge/
+!workspace/knowledge/**

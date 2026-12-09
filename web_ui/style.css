@@ -788,6 +788,30 @@ button { font-family: inherit; cursor: pointer; }
   float: right;
 }
 
+/* Rendered markdown (after a turn completes) */
+.msg-bubble.rendered { white-space: normal; }
+.msg-bubble.rendered h3,
+.msg-bubble.rendered h4 { margin: 0.5rem 0 0.25rem; font-size: 0.95rem; }
+.msg-bubble.rendered .md-code {
+  margin: 0.5rem 0;
+  padding: 0.75rem;
+  background: var(--bg-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  overflow-x: auto;
+  white-space: pre;
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+  line-height: 1.5;
+}
+.msg-bubble.rendered .md-inline {
+  padding: 0.1rem 0.3rem;
+  background: var(--bg-2);
+  border-radius: 4px;
+  font-family: var(--font-mono);
+  font-size: 0.85em;
+}
+
 /* Thinking indicator */
 .msg-thinking {
   display: flex;
