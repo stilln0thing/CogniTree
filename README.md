@@ -65,6 +65,10 @@ Traditional AI assistants force users into linear, fragile chat threads where co
 └─────────────────────────────────────────────────────────────┘
 ```
 
+> Component-by-component deep-dive — request lifecycle, routing tables, the
+> pruning pipeline, an RRF worked example, and design trade-offs — lives in
+> [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
+
 ---
 
 ## ⚡ Key Engineering Highlights
@@ -90,6 +94,29 @@ Decomposes complex user requests into discrete, observable steps:
 ### 4. Production-Grade Structured Logging
 - Centralized `logging` format: `[TIMESTAMP] [LOG_LEVEL] [MODULE] Message`.
 - Clean operational logs tracking graph initialization, node transitions, execution durations, tool outputs, and security checks.
+
+---
+
+## 📊 Benchmarks — measured, reproducible
+
+`python -m benchmarks.benchmark_context_pruning` replays deterministic conversation
+scenarios and measures **cumulative prompt tokens** (the sum over every model call)
+with the pruner on vs. off, using production defaults (4,000-token budget,
+2,000-char truncation cap):
+
+| Scenario | Model calls | Raw tokens | Pruned tokens | Reduction | Peak prompt raw → pruned |
+|---|---:|---:|---:|---:|---|
+| agentic debugging (fail→retry) | 28 | 68,482 | 48,743 | **28.8%** | 4,789 → 3,380 |
+| bulky tool outputs | 18 | 275,728 | 55,310 | **79.9%** | 36,523 → 3,948 |
+| long history (20 turns) | 47 | 139,961 | 124,094 | 11.3% | 5,899 → 4,058 |
+| **mixed workload (headline)** | 46 | 662,457 | 145,768 | **78.0%** | 34,878 → 3,999 |
+
+Pruning overhead: mean **0.47 ms** per model call (p95 1.2 ms) — noise next to any
+LLM round-trip. The peak-prompt column is the one that matters for local models:
+without pruning, a 12-turn mixed session blows past a 7B model's context window;
+with it, every call stays under ~4k tokens. Stage attribution (tombstoning vs
+truncation vs summarization) and the raw run report:
+[`benchmarks/results/context_pruning_benchmark.md`](benchmarks/results/context_pruning_benchmark.md).
 
 ---
 
@@ -180,8 +207,11 @@ pip install -r requirements.txt
 python -m pytest -q
 ```
 
-The suite covers security guardrails, context pruning, hybrid RAG, token telemetry,
-the tool-call loop, planner injection, and checkpoint-based branching. LLM calls are
+The suite (80 tests) covers security guardrails (path jail, AST gate, DLP masking
+including a private-key regression test), context pruning boundaries and
+protection windows, the RRF formula, hybrid RAG, config precedence, token
+telemetry, the tool-call loop, planner injection, checkpoint-based branching, and
+benchmark invariants (pruning must never *increase* prompt tokens). LLM calls are
 faked in tests, so no network or Ollama is required.
 
 ---
