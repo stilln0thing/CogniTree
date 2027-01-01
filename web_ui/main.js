@@ -8,157 +8,312 @@ const WS_PROTOCOL = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
 const WS_HOST     = window.location.hostname || 'localhost';
 const WS_PORT     = window.location.port || '8765';
 const WS_URL      = `${WS_PROTOCOL}//${WS_HOST}:${WS_PORT}/ws`;
+const RECONNECT_DELAY_MS = 3000;
+const THEME_KEY   = 'cognitree-theme';
+const NARROW      = window.matchMedia('(max-width: 860px)');
+const REDUCED     = window.matchMedia('(prefers-reduced-motion: reduce)');
 const createThreadId = () => window.crypto?.randomUUID?.()
   || `thread-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-let THREAD_ID = createThreadId();
-const RECONNECT_DELAY_MS = 3000;
 
 // ── DOM refs ─────────────────────────────────────────────────────────────────
-const landingPage     = document.getElementById('landing-page');
-const chatPage        = document.getElementById('chat-page');
-const startConvoBtn   = document.getElementById('start-convo-btn');
-const backToHomeBtn   = document.getElementById('back-to-home-btn');
-const toggleSidebarBtn = document.getElementById('toggle-sidebar-btn');
-const toggleCanvasBtn  = document.getElementById('toggle-canvas-btn');
-const closeCanvasBtn   = document.getElementById('close-canvas-btn');
-const newThreadBtn     = document.getElementById('new-thread-btn');
-const sidebar          = document.getElementById('sidebar');
-const canvasPanel      = document.getElementById('canvas-panel');
-const messageStream    = document.getElementById('message-stream');
-const greeting         = document.getElementById('greeting');
-const promptInput      = document.getElementById('prompt-input');
-const sendBtn          = document.getElementById('send-btn');
-const connectionToast  = document.getElementById('connection-toast');
-const toastText        = document.getElementById('toast-text');
-const canvasEmpty      = document.getElementById('canvas-empty');
+const $ = (id) => document.getElementById(id);
+const landingPage      = $('landing-page');
+const chatPage         = $('chat-page');
+const backToHomeBtn    = $('back-to-home-btn');
+const toggleSidebarBtn = $('toggle-sidebar-btn');
+const toggleCanvasBtn  = $('toggle-canvas-btn');
+const closeCanvasBtn   = $('close-canvas-btn');
+const newThreadBtn     = $('new-thread-btn');
+const sidebar          = $('sidebar');
+const scrim            = $('scrim');
+const canvasPanel      = $('canvas-panel');
+const messageStream    = $('message-stream');
+const greeting         = $('greeting');
+const promptInput      = $('prompt-input');
+const sendBtn          = $('send-btn');
+const jumpBtn          = $('jump-btn');
+const connectionToast  = $('connection-toast');
+const toastText        = $('toast-text');
+const connText         = $('conn-text');
+const canvasEmpty      = $('canvas-empty');
+const topbarTitle      = $('topbar-title');
+const threadName       = $('thread-name');
 
 // ── State ─────────────────────────────────────────────────────────────────────
-let socket              = null;
-let isConnected         = false;
-let currentAssistantEl  = null;   // The .msg-bubble div being streamed into
-let currentThinkingEl   = null;   // Animated dots shown before the first token
-let currentAssistantRaw = '';     // Raw markdown accumulated for the active bubble
-let currentToolCards    = {};     // keyed by tool call id, value is {card, bodyEl, statusEl}
-let greetingVisible     = true;
-// Tracks active thread and the leaf node used as the parent of the next message.
-let activeThreadId      = THREAD_ID;
-let activeLeafNodeId    = null;
+let socket          = null;
+let isConnected     = false;
+let isStreaming     = false;   // a turn is in flight; one turn at a time
+let reconnectTimer  = null;
+let toastTimer      = null;
+let stickToBottom   = true;
+
+// The assistant turn being streamed. Text and tool cards are appended in the
+// order they arrive, so text after a tool call lands below its card.
+let turn = null;               // { body, segments: [{ el, raw }], textEl, thinkingEl, cards }
+
+let activeThreadId   = createThreadId();
+let activeLeafNodeId = null;   // parent of the next message on the canvas
+let pendingNodeId    = null;   // node created by the latest send; "done" fills its meta
+let hasTitle         = false;
 // Maps canvas node id -> { threadId, checkpointId } once its turn completes.
-const nodeMeta          = {};
-// The node created by the most recent send; the matching "done" event fills its meta.
-let pendingNodeId       = null;
+const nodeMeta = {};
+
+// ── Small helpers ─────────────────────────────────────────────────────────────
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+function svgIcon(pathData, className) {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  if (className) svg.setAttribute('class', className);
+  const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  path.setAttribute('d', pathData);
+  svg.appendChild(path);
+  return svg;
+}
+
+/** Run a DOM change inside a view transition when the browser supports it. */
+function withTransition(update) {
+  if (!document.startViewTransition || REDUCED.matches) {
+    update();
+    return null;
+  }
+  return document.startViewTransition(update);
+}
+if (document.startViewTransition) document.documentElement.classList.add('vt');
+
+// ── Theme ─────────────────────────────────────────────────────────────────────
+function toggleTheme(event) {
+  const root = document.documentElement;
+  const next = root.dataset.theme === 'dark' ? 'light' : 'dark';
+  const rect = event.currentTarget.getBoundingClientRect();
+  // The new theme is revealed as a circle growing out of the button.
+  root.style.setProperty('--reveal-x', `${rect.left + rect.width / 2}px`);
+  root.style.setProperty('--reveal-y', `${rect.top + rect.height / 2}px`);
+  root.classList.add('theme-switching');
+
+  const transition = withTransition(() => { root.dataset.theme = next; });
+  const finish = () => root.classList.remove('theme-switching');
+  if (transition) transition.finished.then(finish, finish); else finish();
+
+  try { localStorage.setItem(THEME_KEY, next); } catch (_) { /* storage unavailable */ }
+}
+document.querySelectorAll('[data-theme-toggle]').forEach((btn) => btn.addEventListener('click', toggleTheme));
 
 // ── Navigation ────────────────────────────────────────────────────────────────
 function showChat() {
-  landingPage.classList.remove('active');
-  landingPage.style.display = 'none';
-  chatPage.classList.add('active');
-  chatPage.style.display = 'flex';
+  withTransition(() => {
+    landingPage.classList.remove('active');
+    chatPage.classList.add('active');
+  });
   initWebSocket();
+  if (!NARROW.matches) promptInput.focus({ preventScroll: true });
 }
 
 function showLanding() {
-  chatPage.classList.remove('active');
-  chatPage.style.display = 'none';
-  landingPage.style.display = 'block';
-  landingPage.classList.add('active');
+  closeDrawer();
+  withTransition(() => {
+    chatPage.classList.remove('active');
+    landingPage.classList.add('active');
+  });
+  hideToast();
 }
 
-startConvoBtn.addEventListener('click', showChat);
+document.querySelectorAll('[data-open-chat]').forEach((btn) => btn.addEventListener('click', showChat));
 backToHomeBtn.addEventListener('click', showLanding);
 
-// ── Sidebar & Canvas toggles ──────────────────────────────────────────────────
-toggleSidebarBtn.addEventListener('click', () => sidebar.classList.toggle('collapsed'));
+// ── Sidebar & canvas ──────────────────────────────────────────────────────────
+function closeDrawer() {
+  chatPage.classList.remove('drawer-open');
+}
+
+toggleSidebarBtn.addEventListener('click', () => {
+  if (NARROW.matches) {
+    chatPage.classList.toggle('drawer-open');
+  } else {
+    const collapsed = sidebar.classList.toggle('collapsed');
+    toggleSidebarBtn.setAttribute('aria-expanded', String(!collapsed));
+  }
+});
+scrim.addEventListener('click', () => { closeDrawer(); closeCanvas(); });
 
 function openCanvas() {
+  closeDrawer();
   canvasPanel.classList.remove('collapsed');
+  chatPage.classList.add('canvas-open');
+  toggleCanvasBtn.setAttribute('aria-pressed', 'true');
 }
 
 function closeCanvas() {
   canvasPanel.classList.add('collapsed');
+  chatPage.classList.remove('canvas-open');
+  toggleCanvasBtn.setAttribute('aria-pressed', 'false');
 }
 
-toggleCanvasBtn.addEventListener('click', openCanvas);
+toggleCanvasBtn.addEventListener('click', () => {
+  if (canvasPanel.classList.contains('collapsed')) openCanvas(); else closeCanvas();
+});
 closeCanvasBtn.addEventListener('click', closeCanvas);
+$('zoom-in-btn').addEventListener('click', () => window.treeCanvas.zoomBy(1.25));
+$('zoom-out-btn').addEventListener('click', () => window.treeCanvas.zoomBy(0.8));
+$('zoom-fit-btn').addEventListener('click', () => window.treeCanvas.fit(true));
 
-// ── New Thread ────────────────────────────────────────────────────────────────
+document.addEventListener('keydown', (event) => {
+  if (event.key !== 'Escape' || !chatPage.classList.contains('active')) return;
+  if (chatPage.classList.contains('drawer-open')) closeDrawer();
+  else if (NARROW.matches && !canvasPanel.classList.contains('collapsed')) closeCanvas();
+});
+
+// ── New thread ────────────────────────────────────────────────────────────────
 newThreadBtn.addEventListener('click', resetChat);
 
 function resetChat() {
-  THREAD_ID = createThreadId();
-  messageStream.innerHTML = '';
-  messageStream.appendChild(greeting);
-  greeting.style.display = '';
-  greetingVisible = true;
-  currentAssistantEl = null;
-  currentThinkingEl = null;
-  currentAssistantRaw = '';
-  currentToolCards = {};
-  // Reset branch tracking so the new thread starts fresh
-  activeThreadId   = THREAD_ID;
+  activeThreadId   = createThreadId();
   activeLeafNodeId = null;
   pendingNodeId    = null;
+  turn             = null;
+  hasTitle         = false;
+  setStreaming(false);
   Object.keys(nodeMeta).forEach((key) => delete nodeMeta[key]);
-  if (window.treeCanvas) window.treeCanvas.reset();
-  if (canvasEmpty) canvasEmpty.style.display = '';
+
+  messageStream.replaceChildren(greeting);
+  greeting.hidden = false;
+  // Replay the greeting's entrance.
+  greeting.classList.remove('enter');
+  void greeting.offsetWidth;
+  greeting.classList.add('enter');
+
+  setTitle('New conversation');
+  window.treeCanvas.reset();
+  canvasEmpty.classList.remove('hidden');
+  stickToBottom = true;
+  updateJumpBtn();
+  closeDrawer();
+  promptInput.focus({ preventScroll: true });
 }
 
-// ── Suggestion buttons ────────────────────────────────────────────────────────
-document.querySelectorAll('.suggestion-btn').forEach(btn => {
+function setTitle(text) {
+  topbarTitle.textContent = text;
+  threadName.textContent = text;
+}
+
+// ── Suggestions ───────────────────────────────────────────────────────────────
+document.querySelectorAll('.suggestion-btn').forEach((btn) => {
   btn.addEventListener('click', () => {
     const prompt = btn.getAttribute('data-prompt');
-    if (prompt) {
+    if (!prompt) return;
+    if (!isConnected) {
+      // Keep the prompt instead of dropping it, so it can be sent once connected.
       promptInput.value = prompt;
+      resizeInput();
       updateSendBtn();
-      sendMessage();
+      showToast('Still connecting. Your prompt is ready to send.', 'error', 3000);
+      return;
     }
+    sendMessage(prompt);
   });
 });
 
-// ── Input auto-resize & send button state ─────────────────────────────────────
-promptInput.addEventListener('input', () => {
+// ── Composer ──────────────────────────────────────────────────────────────────
+function resizeInput() {
   promptInput.style.height = 'auto';
-  promptInput.style.height = Math.min(promptInput.scrollHeight, 200) + 'px';
-  updateSendBtn();
-});
+  promptInput.style.height = `${Math.min(promptInput.scrollHeight, 200)}px`;
+}
 
-promptInput.addEventListener('keydown', (e) => {
-  if (e.key === 'Enter' && !e.shiftKey) {
-    e.preventDefault();
+promptInput.addEventListener('input', () => { resizeInput(); updateSendBtn(); });
+promptInput.addEventListener('keydown', (event) => {
+  if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+    event.preventDefault();
     sendMessage();
   }
 });
-
 sendBtn.addEventListener('click', () => sendMessage());
 
 function updateSendBtn() {
-  sendBtn.disabled = promptInput.value.trim() === '' || !isConnected;
+  sendBtn.disabled = promptInput.value.trim() === '' || !isConnected || isStreaming;
+  sendBtn.classList.toggle('busy', isStreaming);
 }
 
-// ── Toast ─────────────────────────────────────────────────────────────────────
+function setStreaming(value) {
+  isStreaming = value;
+  chatPage.classList.toggle('is-streaming', value);
+  updateSendBtn();
+}
+
+// ── Scrolling ─────────────────────────────────────────────────────────────────
+function nearBottom() {
+  return messageStream.scrollHeight - messageStream.scrollTop - messageStream.clientHeight < 96;
+}
+
+function updateJumpBtn() {
+  jumpBtn.classList.toggle('show', !stickToBottom);
+}
+
+messageStream.addEventListener('scroll', () => {
+  stickToBottom = nearBottom();
+  updateJumpBtn();
+}, { passive: true });
+
+/** Follow new content only while the reader is already at the bottom. */
+function scrollToBottom(force = false) {
+  if (force) stickToBottom = true;
+  if (!stickToBottom) return;
+  messageStream.scrollTop = messageStream.scrollHeight;
+  updateJumpBtn();
+}
+
+jumpBtn.addEventListener('click', () => {
+  stickToBottom = true;
+  messageStream.scrollTo({ top: messageStream.scrollHeight, behavior: REDUCED.matches ? 'auto' : 'smooth' });
+  updateJumpBtn();
+});
+
+// ── Toast & connection status ─────────────────────────────────────────────────
 function showToast(text, state = 'default', duration = 3000) {
+  clearTimeout(toastTimer);
   toastText.textContent = text;
-  connectionToast.className = `connection-toast show ${state}`;
-  if (duration > 0) {
-    setTimeout(() => {
-      connectionToast.classList.remove('show');
-    }, duration);
-  }
+  connectionToast.className = `toast show ${state}`;
+  if (duration > 0) toastTimer = setTimeout(hideToast, duration);
+}
+
+function hideToast() {
+  clearTimeout(toastTimer);
+  connectionToast.classList.remove('show');
+}
+
+function setConnection(state) {
+  // idle | connecting | online | offline — styles hang off body[data-conn].
+  document.body.dataset.conn = state;
+  connText.textContent = {
+    idle: 'Not connected',
+    connecting: 'Connecting',
+    online: 'Connected',
+    offline: 'Reconnecting',
+  }[state];
 }
 
 // ── WebSocket ─────────────────────────────────────────────────────────────────
 function initWebSocket() {
-  if (socket && socket.readyState === WebSocket.OPEN) return;
+  if (socket && (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING)) return;
+  clearTimeout(reconnectTimer);
 
-  showToast('Connecting to server...', 'default', 0);
+  if (document.body.dataset.conn !== 'offline') {
+    setConnection('connecting');
+    showToast('Connecting to the server', 'default', 0);
+  }
 
   socket = new WebSocket(WS_URL);
 
   socket.onopen = () => {
     isConnected = true;
+    setConnection('online');
     updateSendBtn();
-    showToast('Connected to CogniTree', 'connected', 2500);
-    console.log('[CogniTree] WebSocket connected.');
+    showToast('Connected', 'connected', 2000);
   };
 
   socket.onmessage = (event) => {
@@ -170,11 +325,13 @@ function initWebSocket() {
   };
 
   socket.onclose = () => {
+    const wasStreaming = isStreaming;
     isConnected = false;
+    setConnection('offline');
+    if (wasStreaming) onError('The connection dropped before this turn finished.');
     updateSendBtn();
-    showToast('Disconnected — reconnecting...', 'error', 0);
-    console.warn('[CogniTree] WebSocket closed. Reconnecting in', RECONNECT_DELAY_MS, 'ms...');
-    setTimeout(initWebSocket, RECONNECT_DELAY_MS);
+    if (chatPage.classList.contains('active')) showToast('Disconnected. Reconnecting', 'error', 0);
+    reconnectTimer = setTimeout(initWebSocket, RECONNECT_DELAY_MS);
   };
 
   socket.onerror = (err) => {
@@ -188,80 +345,85 @@ function handleServerMessage(data) {
     case 'token':
       onToken(data.content || '');
       break;
-
     case 'tool_start':
       // payload: { name, args, call_id }
       onToolStart(data.payload || {});
       break;
-
     case 'tool_done':
       // payload: { name, result, call_id, error }
       onToolEnd(data.payload || {});
       break;
-
     case 'done':
       onDone(data);
       break;
-
     case 'error':
       onError(data.message || (typeof data.payload === 'string' ? data.payload : JSON.stringify(data.payload)) || 'Unknown error');
       break;
-
+    case 'pong':
+      break;
     default:
       console.log('[CogniTree] Unhandled message type:', data.type, data);
   }
 }
 
 function onToken(text) {
-  ensureAssistantBubble();
+  ensureTurn();
   clearThinking();
-  // Accumulate raw text; render markdown when the turn completes.
-  currentAssistantRaw += text;
-  currentAssistantEl.textContent = currentAssistantRaw;
+  if (!turn.textEl) {
+    const bubble = el('div', 'msg-text streaming');
+    turn.body.appendChild(bubble);
+    turn.textEl = bubble;
+    turn.segments.push({ el: bubble, raw: '' });
+  }
+  const segment = turn.segments[turn.segments.length - 1];
+  // Accumulate raw text; markdown is rendered when the turn completes.
+  segment.raw += text;
+  segment.el.textContent = segment.raw;
   scrollToBottom();
 }
 
 function onToolStart(payload) {
   const toolName  = payload.name || 'unknown_tool';
-  // Backend sends `args` for tool input
   const toolInput = payload.args ? JSON.stringify(payload.args, null, 2) : '';
   const cardKey   = payload.call_id || toolName;
 
-  ensureAssistantBubble();
+  ensureTurn();
   clearThinking();
+  closeTextSegment();
 
-  const card = buildToolCard(toolName, toolInput, 'running');
-  currentAssistantEl.parentElement.appendChild(card.el);
-
-  currentToolCards[cardKey] = card;
+  const card = buildToolCard(toolName, toolInput);
+  turn.body.appendChild(card.el);
+  turn.cards[cardKey] = card;
   scrollToBottom();
 }
 
 function onToolEnd(payload) {
+  if (!turn) return;
   const toolName = payload.name || 'unknown_tool';
   const cardKey  = payload.call_id || toolName;
-  // Backend sends `result` for tool output
   const output   = payload.result ?? payload.output ?? '';
   const isError  = payload.error === true;
 
-  const card = currentToolCards[cardKey];
+  const card = turn.cards[cardKey];
   if (card) {
-    card.statusEl.textContent = isError ? 'error' : 'done';
-    card.statusEl.className   = `tool-card-status ${isError ? 'error' : 'done'}`;
-    if (output) {
-      card.bodyEl.textContent = typeof output === 'string' ? output : JSON.stringify(output, null, 2);
-    }
-    delete currentToolCards[cardKey];
+    card.setStatus(isError ? 'error' : 'done');
+    if (output) card.setOutput(typeof output === 'string' ? output : JSON.stringify(output, null, 2));
+    delete turn.cards[cardKey];
   }
   scrollToBottom();
 }
 
 function onDone(data) {
-  clearThinking();
-  // Render accumulated markdown once streaming is complete.
-  if (currentAssistantEl && currentAssistantRaw) {
-    currentAssistantEl.classList.add('rendered');
-    currentAssistantEl.innerHTML = renderMarkdown(currentAssistantRaw);
+  if (turn) {
+    clearThinking();
+    turn.segments.forEach((segment) => {
+      segment.el.classList.remove('streaming');
+      if (!segment.raw) { segment.el.remove(); return; }
+      segment.el.classList.add('rendered');
+      segment.el.innerHTML = renderMarkdown(segment.raw);
+    });
+    // A tool that never reported back is no longer running once the turn ends.
+    Object.values(turn.cards).forEach((card) => card.setStatus('done'));
   }
 
   // Record the real LangGraph checkpoint for this node so it can be branched later.
@@ -273,74 +435,115 @@ function onDone(data) {
     activeLeafNodeId = pendingNodeId;
   }
 
-  currentAssistantEl = null;
-  currentAssistantRaw = '';
+  turn = null;
   pendingNodeId = null;
+  setStreaming(false);
   scrollToBottom();
 }
 
 function onError(message) {
-  ensureAssistantBubble();
+  ensureTurn();
   clearThinking();
-  const errEl = document.createElement('div');
-  errEl.style.cssText = 'margin-top:.5rem;padding:.5rem .75rem;border-radius:8px;background:rgba(248,113,113,.1);border:1px solid rgba(248,113,113,.25);color:#f87171;font-size:.8125rem;font-family:var(--font-mono)';
-  errEl.textContent = `Error: ${message}`;
-  currentAssistantEl.parentElement.appendChild(errEl);
-  currentAssistantEl = null;
-  currentAssistantRaw = '';
+  closeTextSegment();
+  Object.values(turn.cards).forEach((card) => card.setStatus('error'));
+  turn.body.appendChild(el('div', 'msg-error', message));
+  turn = null;
   pendingNodeId = null;
+  setStreaming(false);
   scrollToBottom();
 }
 
-// ── DOM helpers ───────────────────────────────────────────────────────────────
+// ── Turn DOM ──────────────────────────────────────────────────────────────────
 function clearThinking() {
-  if (currentThinkingEl) {
-    currentThinkingEl.remove();
-    currentThinkingEl = null;
+  if (turn && turn.thinkingEl) {
+    turn.thinkingEl.remove();
+    turn.thinkingEl = null;
   }
 }
 
-function ensureAssistantBubble() {
-  if (currentAssistantEl) return;
+function closeTextSegment() {
+  if (turn && turn.textEl) {
+    turn.textEl.classList.remove('streaming');
+    turn.textEl = null;
+  }
+}
+
+function ensureTurn() {
+  if (turn) return;
   hideGreeting();
 
-  const group = document.createElement('div');
-  group.className = 'msg-group';
+  const msg = el('div', 'msg assistant');
+  const body = el('div', 'msg-body');
+  // Shown until the first token or tool call arrives.
+  const thinking = el('div', 'msg-thinking', 'Thinking');
+  body.appendChild(thinking);
+  msg.appendChild(body);
+  messageStream.appendChild(msg);
 
-  const row = document.createElement('div');
-  row.className = 'msg-row assistant';
-
-  const avatar = document.createElement('div');
-  avatar.className = 'msg-avatar assistant';
-  avatar.textContent = 'CT';
-
-  const body = document.createElement('div');
-  body.className = 'msg-body';
-
-  const bubble = document.createElement('div');
-  bubble.className = 'msg-bubble';
-
-  // Show thinking dots until the first token/tool arrives (cleared by clearThinking).
-  const thinking = document.createElement('div');
-  thinking.className = 'msg-thinking';
-  thinking.innerHTML = '<span></span><span></span><span></span>';
-  bubble.appendChild(thinking);
-
-  body.appendChild(bubble);
-  row.appendChild(avatar);
-  row.appendChild(body);
-  group.appendChild(row);
-  messageStream.appendChild(group);
-
-  currentThinkingEl = thinking;
-  currentAssistantEl = bubble;
-  currentAssistantRaw = '';
+  turn = { body, segments: [], textEl: null, thinkingEl: thinking, cards: {} };
   scrollToBottom();
+}
+
+function hideGreeting() {
+  if (!greeting.hidden) greeting.hidden = true;
+}
+
+function appendUserMessage(text) {
+  hideGreeting();
+  const msg = el('div', 'msg user');
+  msg.appendChild(el('div', 'msg-bubble', text));
+  messageStream.appendChild(msg);
+}
+
+function buildToolCard(toolName, inputText) {
+  const card = el('div', 'tool-card');
+  card.dataset.status = 'running';
+
+  const header = el('button', 'tool-head');
+  header.type = 'button';
+  header.setAttribute('aria-expanded', 'false');
+  const statusDot = el('span', 'tool-dot');
+  const nameEl = el('span', 'tool-name', toolName);
+  const statusEl = el('span', 'tool-status', 'running');
+  header.append(statusDot, nameEl, statusEl, svgIcon('M6 9l6 6 6-6', 'tool-chevron'));
+
+  // The grid wrapper animates height from 0 to auto.
+  const wrap = el('div', 'tool-body-wrap');
+  const body = el('div', 'tool-body');
+  if (inputText) {
+    body.append(el('span', 'tool-label', 'Input'), el('pre', 'tool-pre', inputText));
+  }
+  const outputLabel = el('span', 'tool-label', 'Output');
+  const outputEl = el('pre', 'tool-pre');
+  outputLabel.hidden = true;
+  outputEl.hidden = true;
+  body.append(outputLabel, outputEl);
+  wrap.appendChild(body);
+
+  header.addEventListener('click', () => {
+    const expanded = card.classList.toggle('expanded');
+    header.setAttribute('aria-expanded', String(expanded));
+  });
+
+  card.append(header, wrap);
+
+  return {
+    el: card,
+    setStatus(status) {
+      card.dataset.status = status;
+      statusEl.textContent = status;
+    },
+    setOutput(text) {
+      outputEl.textContent = text;
+      outputLabel.hidden = false;
+      outputEl.hidden = false;
+    },
+  };
 }
 
 // ── Minimal, safe markdown renderer ───────────────────────────────────────────
 // Escapes HTML first, then applies a small subset: fenced code, inline code,
-// bold, headings, and line breaks. Good enough for chat output, XSS-safe.
+// bold, headings, bullet lists, bare links and line breaks. XSS-safe.
 function escapeHtml(text) {
   return text
     .replace(/&/g, '&amp;')
@@ -350,226 +553,146 @@ function escapeHtml(text) {
     .replace(/'/g, '&#39;');
 }
 
-function renderMarkdown(raw) {
-  const escaped = escapeHtml(raw);
-  const parts = escaped.split(/```/);
-  let html = '';
-  parts.forEach((part, index) => {
-    if (index % 2 === 1) {
-      // Fenced code block: drop an optional language line, keep the code.
-      const newline = part.indexOf('\n');
-      const code = newline >= 0 ? part.slice(newline + 1) : part;
-      html += `<pre class="md-code"><code>${code.replace(/\n$/, '')}</code></pre>`;
+function renderInline(text) {
+  return text
+    .replace(/`([^`]+)`/g, '<code class="md-inline">$1</code>')
+    .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+    .replace(
+      /https?:\/\/(?:(?!&quot;|&#39;|&lt;|&gt;)[^\s])+/g,
+      (url) => {
+        const trimmed = url.replace(/[.,;:!?)]+$/, '');
+        return `<a href="${trimmed}" target="_blank" rel="noopener noreferrer">${trimmed}</a>${url.slice(trimmed.length)}`;
+      }
+    );
+}
+
+function renderBlocks(text) {
+  const out = [];
+  let list = [];
+  let para = [];
+  const flushList = () => { if (list.length) { out.push(`<ul>${list.map((i) => `<li>${i}</li>`).join('')}</ul>`); list = []; } };
+  const flushPara = () => { if (para.length) { out.push(`<p>${para.join('<br>')}</p>`); para = []; } };
+
+  text.split('\n').forEach((line) => {
+    const bullet = line.match(/^\s*[-*]\s+(.+)$/);
+    const heading = line.match(/^(#{1,3})\s+(.+)$/);
+    if (bullet) {
+      flushPara();
+      list.push(renderInline(bullet[1]));
+    } else if (heading) {
+      flushPara(); flushList();
+      out.push(`<h${heading[1].length === 3 ? 4 : 3}>${renderInline(heading[2])}</h${heading[1].length === 3 ? 4 : 3}>`);
+    } else if (line.trim() === '') {
+      flushPara(); flushList();
     } else {
-      let text = part
-        .replace(/`([^`]+)`/g, '<code class="md-inline">$1</code>')
-        .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
-        .replace(/^###\s+(.+)$/gm, '<h4>$1</h4>')
-        .replace(/^##\s+(.+)$/gm, '<h3>$1</h3>')
-        .replace(/^#\s+(.+)$/gm, '<h3>$1</h3>');
-      html += text.replace(/\n/g, '<br>');
+      flushList();
+      para.push(renderInline(line));
     }
   });
-  return html;
+  flushPara(); flushList();
+  return out.join('');
 }
 
-function buildToolCard(toolName, inputText, initialStatus) {
-  const card = document.createElement('div');
-  card.className = 'tool-card';
-
-  const header = document.createElement('div');
-  header.className = 'tool-card-header';
-
-  header.innerHTML = `
-    <svg class="tool-card-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-      <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>
-    </svg>
-  `;
-
-  const nameEl = document.createElement('span');
-  nameEl.className = 'tool-card-name';
-  nameEl.textContent = toolName;
-
-  const statusEl = document.createElement('span');
-  statusEl.className = `tool-card-status ${initialStatus}`;
-  statusEl.textContent = initialStatus;
-
-  const toggleEl = document.createElement('svg');
-  toggleEl.className = 'tool-card-toggle';
-  toggleEl.setAttribute('width', '14');
-  toggleEl.setAttribute('height', '14');
-  toggleEl.setAttribute('viewBox', '0 0 24 24');
-  toggleEl.setAttribute('fill', 'none');
-  toggleEl.setAttribute('stroke', 'currentColor');
-  toggleEl.setAttribute('stroke-width', '2');
-  toggleEl.innerHTML = '<polyline points="6 9 12 15 18 9"/>';
-
-  header.appendChild(nameEl);
-  header.appendChild(statusEl);
-  header.appendChild(toggleEl);
-
-  const body = document.createElement('div');
-  body.className = 'tool-card-body';
-  if (inputText) body.textContent = inputText;
-
-  header.addEventListener('click', () => card.classList.toggle('expanded'));
-
-  card.appendChild(header);
-  card.appendChild(body);
-
-  return { el: card, bodyEl: body, statusEl };
-}
-
-function hideGreeting() {
-  if (greetingVisible) {
-    greeting.style.display = 'none';
-    greetingVisible = false;
-  }
-}
-
-function appendUserMessage(text) {
-  hideGreeting();
-
-  const group = document.createElement('div');
-  group.className = 'msg-group';
-
-  const row = document.createElement('div');
-  row.className = 'msg-row user';
-
-  const avatar = document.createElement('div');
-  avatar.className = 'msg-avatar user';
-  avatar.textContent = 'U';
-
-  const body = document.createElement('div');
-  body.className = 'msg-body';
-
-  const bubble = document.createElement('div');
-  bubble.className = 'msg-bubble';
-  bubble.textContent = text;
-
-  body.appendChild(bubble);
-  row.appendChild(avatar);
-  row.appendChild(body);
-  group.appendChild(row);
-  messageStream.appendChild(group);
-}
-
-function scrollToBottom() {
-  messageStream.scrollTop = messageStream.scrollHeight;
+function renderMarkdown(raw) {
+  return escapeHtml(raw).split(/```/).map((part, index) => {
+    if (index % 2 === 0) return renderBlocks(part);
+    // Fenced code block: drop an optional language line, keep the code.
+    const newline = part.indexOf('\n');
+    const code = newline >= 0 ? part.slice(newline + 1) : part;
+    return `<pre class="md-code"><code>${code.replace(/\n$/, '')}</code></pre>`;
+  }).join('');
 }
 
 // ── Send message ──────────────────────────────────────────────────────────────
 function sendMessage(overrideText, options = {}) {
-  const text         = (typeof overrideText === 'string') ? overrideText : promptInput.value.trim();
+  const text         = (typeof overrideText === 'string') ? overrideText.trim() : promptInput.value.trim();
   const threadId     = options.threadId || activeThreadId;
   const branchFrom   = options.branchFrom || null;
   const parentNodeId = (options.parentNodeId !== undefined) ? options.parentNodeId : activeLeafNodeId;
 
-  if (!text || !isConnected) return;
+  if (!text || !isConnected || isStreaming) return false;
 
   appendUserMessage(text);
-
-  // Add a node to the decision tree canvas. The real checkpoint id is filled in
-  // by the "done" event once the turn completes (see onDone).
-  let nodeId = null;
-  if (window.treeCanvas) {
-    nodeId = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-    window.treeCanvas.addNode(nodeId, text, parentNodeId);
-    if (canvasEmpty) canvasEmpty.style.display = 'none';
+  if (!hasTitle) {
+    setTitle(text);
+    hasTitle = true;
   }
 
-  pendingNodeId      = nodeId;
-  activeThreadId     = threadId;
-  currentAssistantEl = null;
-  currentAssistantRaw = '';
-  clearThinking();
+  // Add a node to the decision canvas. Its checkpoint id is filled in by the
+  // "done" event once the turn completes (see onDone).
+  const nodeId = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  window.treeCanvas.addNode(nodeId, text, parentNodeId);
+  canvasEmpty.classList.add('hidden');
+
+  pendingNodeId  = nodeId;
+  activeThreadId = threadId;
+  turn = null;
+  setStreaming(true);
+  ensureTurn();
 
   const payload = { type: 'chat', prompt: text, thread_id: threadId };
   if (branchFrom) payload.branch_from = branchFrom;
   socket.send(JSON.stringify(payload));
 
-  // Only clear the main textarea if this was a normal (non-branch) send
+  // Only clear the main textarea if this was a normal (typed) send.
   if (typeof overrideText !== 'string') {
     promptInput.value = '';
-    promptInput.style.height = 'auto';
+    resizeInput();
     updateSendBtn();
   }
-  scrollToBottom();
+  scrollToBottom(true);
+  return true;
 }
 
-// ── Time-travel node click callback (called by tree.js) ──────────────────────
+// ── Time-travel: a canvas node was selected (called by tree.js) ───────────────
 window.onNodeSelect = (node) => {
   const meta = nodeMeta[node.id];
   if (!meta || !meta.checkpointId) {
-    showToast('This turn has no saved checkpoint yet — wait for it to finish.', 'error', 3500);
+    showToast('This turn has no saved checkpoint yet. Wait for it to finish.', 'error', 3500);
     return;
   }
 
   // Each branch gets its own fresh LangGraph thread, seeded from the chosen checkpoint.
   const branchThreadId = `branch-${node.id}-${Date.now()}`;
-  const safeLabel = escapeHtml(node.label || '');
 
-  const group = document.createElement('div');
-  group.className = 'msg-group';
+  const msg = el('div', 'msg assistant');
+  const card = el('form', 'branch-card');
+  const head = el('div', 'branch-head');
+  head.append(svgIcon('M12 7v4M12 11c0 3.5-5 2.5-5 6M12 11c0 3.5 5 2.5 5 6', 'branch-icon'), el('span', '', 'Branching from'));
+  const quote = el('p', 'branch-quote', node.label || '');
+  const row = el('div', 'branch-row');
+  const input = el('input', 'branch-input');
+  input.type = 'text';
+  input.placeholder = 'Ask something from this checkpoint';
+  input.setAttribute('aria-label', 'Prompt for the new branch');
+  const button = el('button', 'btn btn-solid btn-sm', 'Branch');
+  button.type = 'submit';
+  row.append(input, button);
+  card.append(head, quote, row);
+  msg.appendChild(card);
+  messageStream.appendChild(msg);
+  scrollToBottom(true);
+  if (NARROW.matches) closeCanvas();
+  input.focus({ preventScroll: true });
 
-  const row = document.createElement('div');
-  row.className = 'msg-row assistant';
-
-  const avatar = document.createElement('div');
-  avatar.className = 'msg-avatar assistant';
-  avatar.textContent = 'CT';
-
-  const body = document.createElement('div');
-  body.className = 'msg-body';
-
-  const ttCard = document.createElement('div');
-  ttCard.className = 'timetravel-card';
-  const inputId = `branch-input-${node.id}`;
-  const buttonId = `branch-send-${node.id}`;
-  ttCard.innerHTML = `
-    <strong>&#9203; Time-traveled</strong> to checkpoint: "${safeLabel}"<br>
-    <span style="opacity:.7;font-size:.75rem">Branching on thread <code>${escapeHtml(branchThreadId)}</code> &mdash; type a new prompt below to fork from this state.</span><br><br>
-    <div style="display:flex;gap:.5rem;margin-top:.5rem">
-      <input
-        id="${inputId}"
-        type="text"
-        placeholder="Ask something from this checkpoint..."
-        style="flex:1;padding:.45rem .75rem;border-radius:8px;border:1px solid rgba(255,255,255,.12);background:rgba(255,255,255,.05);color:inherit;font-size:.85rem;outline:none;"
-      />
-      <button
-        id="${buttonId}"
-        style="padding:.45rem 1rem;border-radius:8px;background:#7c6ee0;color:#fff;border:none;cursor:pointer;font-size:.85rem;font-weight:500;"
-      >Branch &#x2192;</button>
-    </div>
-  `;
-
-  body.appendChild(ttCard);
-  row.appendChild(avatar);
-  row.appendChild(body);
-  group.appendChild(row);
-  messageStream.appendChild(group);
-  scrollToBottom();
-
-  const branchInput = document.getElementById(inputId);
-  const branchBtn   = document.getElementById(buttonId);
-
-  const fireBranch = () => {
-    const branchPrompt = branchInput ? branchInput.value.trim() : '';
-    if (!branchPrompt || !isConnected) return;
-
-    // Switch the active context to the new branch thread and seed it from the checkpoint.
-    activeThreadId = branchThreadId;
-    sendMessage(branchPrompt, {
+  card.addEventListener('submit', (event) => {
+    event.preventDefault();
+    const sent = sendMessage(input.value, {
       threadId: branchThreadId,
       parentNodeId: node.id,
       branchFrom: { thread_id: meta.threadId, checkpoint_id: meta.checkpointId },
     });
-    if (branchInput) branchInput.value = '';
-  };
-
-  if (branchBtn)   branchBtn.addEventListener('click', fireBranch);
-  if (branchInput) branchInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') fireBranch(); });
+    if (!sent) {
+      if (input.value.trim()) showToast(isStreaming ? 'Wait for the current turn to finish.' : 'Not connected yet.', 'error', 2500);
+      return;
+    }
+    // The fork is made; the card becomes a plain marker in the transcript.
+    input.disabled = true;
+    button.disabled = true;
+    card.classList.add('used');
+  });
 };
 
 // ── Init ──────────────────────────────────────────────────────────────────────
+greeting.classList.add('enter');
 updateSendBtn();

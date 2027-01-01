@@ -3,394 +3,386 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>CogniTree — Autonomous AI Agent Engine</title>
-  <meta name="description" content="CogniTree is a stateful, tree-native autonomous AI agent engine with multi-node LangGraph orchestration, real-time streaming, and time-travel branching.">
+  <title>CogniTree — a local agent engine that branches</title>
+  <meta name="description" content="CogniTree is a local-first AI agent engine. Every turn is a checkpoint you can rewind to and fork from, on a decision tree you can see.">
+  <meta name="color-scheme" content="light dark">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Geist:wght@100;200;300;400;500;600;700;800;900&family=Geist+Mono:wght@300;400;500;600&family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="style.css">
+  <script>
+    // Apply the saved theme before first paint so the page never flashes.
+    (function () {
+      document.documentElement.classList.add('js');
+      try {
+        var saved = localStorage.getItem('cognitree-theme');
+        var dark = saved ? saved === 'dark' : window.matchMedia('(prefers-color-scheme: dark)').matches;
+        document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+      } catch (e) {
+        document.documentElement.dataset.theme = 'dark';
+      }
+    })();
+  </script>
 </head>
-<body>
+<body data-conn="idle">
 
-  <!-- ========================================================= -->
-  <!-- LANDING PAGE                                               -->
-  <!-- ========================================================= -->
+  <!-- ============================ LANDING ============================ -->
   <div id="landing-page" class="page active">
+    <div class="scroll-progress" id="scroll-progress" aria-hidden="true"></div>
 
-    <!-- Animated background layers -->
-    <div class="bg-grid"></div>
-    <div class="bg-glow-1"></div>
-    <div class="bg-glow-2"></div>
-
-    <!-- Top navigation -->
-    <nav class="nav">
+    <header class="nav" id="nav">
       <div class="nav-inner">
-        <div class="nav-brand">
-          <div class="brand-icon">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M12 2L2 7l10 5 10-5-10-5z"/>
-              <path d="M2 17l10 5 10-5"/>
-              <path d="M2 12l10 5 10-5"/>
-            </svg>
-          </div>
-          <span class="brand-name">CogniTree</span>
-        </div>
-        <div class="nav-actions">
-          <div class="status-badge">
-            <div class="status-dot"></div>
-            <span>Ollama · qwen2.5:7b</span>
-          </div>
-          <a href="https://github.com/stilln0thing/CogniTree" target="_blank" class="nav-link">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
-              <path d="M12 0C5.374 0 0 5.373 0 12c0 5.302 3.438 9.8 8.207 11.387.599.111.793-.261.793-.577v-2.234c-3.338.726-4.033-1.416-4.033-1.416-.546-1.387-1.333-1.756-1.333-1.756-1.089-.745.083-.729.083-.729 1.205.084 1.839 1.237 1.839 1.237 1.07 1.834 2.807 1.304 3.492.997.107-.775.418-1.305.762-1.604-2.665-.305-5.467-1.334-5.467-5.931 0-1.311.469-2.381 1.236-3.221-.124-.303-.535-1.524.117-3.176 0 0 1.008-.322 3.301 1.23A11.509 11.509 0 0112 5.803c1.02.005 2.047.138 3.006.404 2.291-1.552 3.297-1.23 3.297-1.23.653 1.653.242 2.874.118 3.176.77.84 1.235 1.911 1.235 3.221 0 4.609-2.807 5.624-5.479 5.921.43.372.823 1.102.823 2.222v3.293c0 .319.192.694.801.576C20.566 21.797 24 17.3 24 12c0-6.627-5.373-12-12-12z"/>
-            </svg>
-            GitHub
-          </a>
-        </div>
-      </div>
-    </nav>
-
-    <!-- Hero section -->
-    <main class="hero">
-      <div class="hero-inner">
-        <!-- Announcement badge -->
-        <div class="announcement-badge">
-          <div class="badge-spark"></div>
-          <span>Multi-node LangGraph · Stateful Engine</span>
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
-            <path d="M5 12h14M12 5l7 7-7 7"/>
+        <a class="brand" href="#top" data-scroll>
+          <svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M12 6.5v4M12 10.5c0 3.6-5 2.8-5 6.5M12 10.5c0 3.6 5 2.8 5 6.5"/>
+            <circle class="brand-dot" cx="12" cy="5" r="2"/>
+            <circle cx="7" cy="18.5" r="1.7"/>
+            <circle cx="17" cy="18.5" r="1.7"/>
           </svg>
-        </div>
-
-        <!-- Main headline -->
-        <h1 class="hero-title">
-          Think deeper.<br>
-          <span class="title-gradient">Branch farther.</span>
-        </h1>
-
-        <p class="hero-desc">
-          An autonomous AI agent engine that orchestrates multi-node reasoning graphs, 
-          executes sandboxed tools, and lets you time-travel across any decision checkpoint.
-        </p>
-
-        <!-- CTA buttons -->
-        <div class="hero-actions">
-          <button id="start-convo-btn" class="btn-primary">
-            Start a Conversation
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
-              <path d="M5 12h14M12 5l7 7-7 7"/>
-            </svg>
-          </button>
-          <a href="#features" class="btn-ghost">
-            Explore architecture
+          <span>CogniTree</span>
+        </a>
+        <nav class="nav-links" aria-label="Sections">
+          <a href="#engine" data-scroll>Engine</a>
+          <a href="#capabilities" data-scroll>Capabilities</a>
+          <a href="#benchmarks" data-scroll>Benchmarks</a>
+          <a href="#run" data-scroll>Run locally</a>
+        </nav>
+        <div class="nav-actions">
+          <a class="icon-btn" href="https://github.com/stilln0thing/CogniTree" target="_blank" rel="noopener" aria-label="CogniTree on GitHub">
+            <svg viewBox="0 0 24 24" fill="currentColor" stroke="none" aria-hidden="true"><path d="M12 0C5.374 0 0 5.373 0 12c0 5.302 3.438 9.8 8.207 11.387.599.111.793-.261.793-.577v-2.234c-3.338.726-4.033-1.416-4.033-1.416-.546-1.387-1.333-1.756-1.333-1.756-1.089-.745.083-.729.083-.729 1.205.084 1.839 1.237 1.839 1.237 1.07 1.834 2.807 1.304 3.492.997.107-.775.418-1.305.762-1.604-2.665-.305-5.467-1.334-5.467-5.931 0-1.311.469-2.381 1.236-3.221-.124-.303-.535-1.524.117-3.176 0 0 1.008-.322 3.301 1.23A11.509 11.509 0 0112 5.803c1.02.005 2.047.138 3.006.404 2.291-1.552 3.297-1.23 3.297-1.23.653 1.653.242 2.874.118 3.176.77.84 1.235 1.911 1.235 3.221 0 4.609-2.807 5.624-5.479 5.921.43.372.823 1.102.823 2.222v3.293c0 .319.192.694.801.576C20.566 21.797 24 17.3 24 12c0-6.627-5.373-12-12-12z"/></svg>
           </a>
-        </div>
-
-        <!-- Stats row -->
-        <div class="stats-row">
-          <div class="stat-item">
-            <div class="stat-number">4</div>
-            <div class="stat-label">Specialized Nodes</div>
-          </div>
-          <div class="stat-divider"></div>
-          <div class="stat-item">
-            <div class="stat-number">∞</div>
-            <div class="stat-label">Parallel Branches</div>
-          </div>
-          <div class="stat-divider"></div>
-          <div class="stat-item">
-            <div class="stat-number">0</div>
-            <div class="stat-label">API Costs</div>
-          </div>
-          <div class="stat-divider"></div>
-          <div class="stat-item">
-            <div class="stat-number">100%</div>
-            <div class="stat-label">Local Execution</div>
-          </div>
+          <button class="icon-btn theme-toggle" type="button" data-theme-toggle aria-label="Switch colour theme">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.5"/><path class="theme-half" d="M12 7.5a4.5 4.5 0 0 1 0 9z"/></svg>
+          </button>
+          <button class="btn btn-solid btn-sm" type="button" data-open-chat>
+            <span>Open canvas</span>
+            <svg class="btn-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+          </button>
         </div>
       </div>
+    </header>
+
+    <main id="top">
+      <!-- Hero -->
+      <section class="hero">
+        <div class="hero-copy">
+          <p class="eyebrow" data-load="1"><span class="eyebrow-dot"></span>Local-first agent engine</p>
+          <h1 class="hero-title" aria-label="Think deeper. Branch farther.">
+            <span class="line" aria-hidden="true"><span class="w"><span>Think</span></span> <span class="w"><span>deeper.</span></span></span>
+            <span class="line" aria-hidden="true"><span class="w"><span>Branch</span></span> <span class="w"><span>farther.</span></span></span>
+          </h1>
+          <p class="hero-desc" data-load="3">
+            CogniTree plans, calls tools and checks its own work on your machine.
+            Every turn is saved as a checkpoint, so you can rewind to any of them and fork a new line of reasoning.
+          </p>
+          <div class="hero-actions" data-load="4">
+            <button id="start-convo-btn" class="btn btn-solid" type="button" data-open-chat>
+              <span>Start a conversation</span>
+              <svg class="btn-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+            </button>
+            <a href="#engine" class="btn btn-quiet" data-scroll>How a turn runs</a>
+          </div>
+          <dl class="hero-meta" data-load="5">
+            <div><dt>Model</dt><dd>Ollama · qwen2.5:7b</dd></div>
+            <div><dt>State</dt><dd>SQLite checkpoints</dd></div>
+            <div><dt>API cost</dt><dd>None</dd></div>
+          </dl>
+        </div>
+
+        <div class="hero-tree" data-load="2">
+          <div class="hero-tree-frame">
+            <svg id="hero-tree-svg" class="tree-svg" role="group" aria-label="Example decision tree. Select a node to fork a new branch from it."><g class="tree-root"></g></svg>
+          </div>
+          <div class="hero-tree-foot">
+            <span>Click any node to fork a branch</span>
+            <button type="button" class="link-btn" id="hero-tree-reset">Reset</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Engine -->
+      <section class="section" id="engine">
+        <header class="section-head" data-reveal>
+          <p class="eyebrow">01 — Engine</p>
+          <h2>One turn, four nodes.</h2>
+          <p class="section-lead">A LangGraph state machine routes each request through the same loop until the evaluator is satisfied.</p>
+        </header>
+        <ol class="pipeline" id="pipeline">
+          <li class="step" data-reveal tabindex="0">
+            <span class="step-index">01</span>
+            <h3>planner</h3>
+            <p>Breaks the request into an execution plan before anything runs.</p>
+          </li>
+          <li class="step" data-reveal tabindex="0">
+            <span class="step-index">02</span>
+            <h3>agent</h3>
+            <p>Streams the model’s reasoning token by token and decides which tools to call.</p>
+          </li>
+          <li class="step" data-reveal tabindex="0">
+            <span class="step-index">03</span>
+            <h3>tools</h3>
+            <p>Runs web search, file access and Python scripts concurrently, inside the workspace jail.</p>
+          </li>
+          <li class="step" data-reveal tabindex="0">
+            <span class="step-index">04</span>
+            <h3>evaluator</h3>
+            <p>Checks the result. After two failed tool attempts it routes to recovery instead of looping.</p>
+          </li>
+        </ol>
+      </section>
+
+      <!-- Capabilities -->
+      <section class="section" id="capabilities">
+        <header class="section-head" data-reveal>
+          <p class="eyebrow">02 — Capabilities</p>
+          <h2>What’s in the box.</h2>
+        </header>
+        <ul class="caps">
+          <li class="cap" data-reveal>
+            <span class="cap-n">01</span>
+            <h3>Time-travel branching</h3>
+            <p>Rewind to any earlier turn and fork from exactly that state. Each branch runs on its own thread.</p>
+            <code>branch_from · checkpoint_id</code>
+          </li>
+          <li class="cap" data-reveal>
+            <span class="cap-n">02</span>
+            <h3>Durable checkpoints</h3>
+            <p>Every state transition is written to SQLite, so a conversation survives a restart.</p>
+            <code>AsyncSqliteSaver</code>
+          </li>
+          <li class="cap" data-reveal>
+            <span class="cap-n">03</span>
+            <h3>Context pruning</h3>
+            <p>Failed retries collapse to one line, bulky outputs are trimmed and old turns are summarised.</p>
+            <code>tombstone · truncate · summarise</code>
+          </li>
+          <li class="cap" data-reveal>
+            <span class="cap-n">04</span>
+            <h3>Hybrid retrieval</h3>
+            <p>Vector and keyword results are merged with Reciprocal Rank Fusion. pgvector is optional.</p>
+            <code>search_knowledge_base</code>
+          </li>
+          <li class="cap" data-reveal>
+            <span class="cap-n">05</span>
+            <h3>Guardrails</h3>
+            <p>File tools are jailed to the workspace, scripts are inspected before they run and secrets are masked in output.</p>
+            <code>is_path_safe · check_python_ast</code>
+          </li>
+          <li class="cap" data-reveal>
+            <span class="cap-n">06</span>
+            <h3>Local by default</h3>
+            <p>Runs on Ollama with no API key. Set an OpenAI key if you want a cloud model instead.</p>
+            <code>OLLAMA_MODEL=qwen2.5:7b</code>
+          </li>
+        </ul>
+      </section>
+
+      <!-- Benchmarks -->
+      <section class="section" id="benchmarks">
+        <header class="section-head" data-reveal>
+          <p class="eyebrow">03 — Benchmarks</p>
+          <h2>Fewer tokens per turn.</h2>
+          <p class="section-lead">Cumulative prompt tokens with the pruner on versus off, replayed over deterministic conversations.</p>
+        </header>
+        <div class="bench" data-reveal>
+          <div class="bench-row" data-bar="78">
+            <span class="bench-label">Mixed workload</span>
+            <span class="bench-track"><span class="bench-fill"></span></span>
+            <span class="bench-value"><span data-count="78.0">0</span>%</span>
+            <span class="bench-note">662,457 → 145,768</span>
+          </div>
+          <div class="bench-row" data-bar="79.9">
+            <span class="bench-label">Bulky tool outputs</span>
+            <span class="bench-track"><span class="bench-fill"></span></span>
+            <span class="bench-value"><span data-count="79.9">0</span>%</span>
+            <span class="bench-note">275,728 → 55,310</span>
+          </div>
+          <div class="bench-row" data-bar="28.8">
+            <span class="bench-label">Agentic debugging</span>
+            <span class="bench-track"><span class="bench-fill"></span></span>
+            <span class="bench-value"><span data-count="28.8">0</span>%</span>
+            <span class="bench-note">68,482 → 48,743</span>
+          </div>
+          <div class="bench-row" data-bar="11.3">
+            <span class="bench-label">Long history, 20 turns</span>
+            <span class="bench-track"><span class="bench-fill"></span></span>
+            <span class="bench-value"><span data-count="11.3">0</span>%</span>
+            <span class="bench-note">139,961 → 124,094</span>
+          </div>
+        </div>
+        <p class="bench-foot" data-reveal>
+          Pruning adds a mean of 0.47 ms per model call. Reproduce with
+          <code>python -m benchmarks.benchmark_context_pruning</code>
+        </p>
+      </section>
+
+      <!-- Run -->
+      <section class="section" id="run">
+        <header class="section-head" data-reveal>
+          <p class="eyebrow">04 — Run locally</p>
+          <h2>Three commands.</h2>
+          <p class="section-lead">You need Python 3.11 or newer and Ollama. Then open <code>localhost:8765/ui</code>.</p>
+        </header>
+        <div class="terminal" data-reveal>
+          <div class="terminal-bar">
+            <span>shell</span>
+            <button type="button" class="copy-btn" id="copy-btn" aria-live="polite">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect class="copy-a" x="9" y="9" width="11" height="11" rx="2"/><path class="copy-b" d="M5 15V6a2 2 0 0 1 2-2h9"/><path class="copy-check" d="M5 12.5l4.5 4.5L19 7.5"/></svg>
+              <span class="copy-label">Copy</span>
+            </button>
+          </div>
+<pre id="run-commands"><code><span class="t-c"># pull the local model</span>
+ollama pull qwen2.5:7b
+
+<span class="t-c"># install dependencies</span>
+python3 -m venv .venv &amp;&amp; source .venv/bin/activate
+pip install -r requirements.txt
+
+<span class="t-c"># start the server and the canvas</span>
+python python_backend/server/main.py</code></pre>
+        </div>
+      </section>
     </main>
 
-    <!-- Feature grid -->
-    <section class="features" id="features">
-      <div class="features-inner">
-        <div class="section-label">Architecture</div>
-        <h2 class="section-title">Everything your agent needs</h2>
-
-        <div class="feature-grid">
-          <div class="feature-card feature-card--large">
-            <div class="feature-icon">
-              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
-                <circle cx="12" cy="12" r="3"/>
-                <path d="M12 1v4M12 19v4M4.22 4.22l2.83 2.83M16.95 16.95l2.83 2.83M1 12h4M19 12h4M4.22 19.78l2.83-2.83M16.95 7.05l2.83-2.83"/>
-              </svg>
-            </div>
-            <h3 class="feature-title">LangGraph State Engine</h3>
-            <p class="feature-desc">Multi-node graph with Planner, Agent, Tools, and Evaluator nodes working in concert. SQLite checkpoint persistence across every state transition.</p>
-            <div class="feature-tag">planner → agent → tools → eval</div>
-          </div>
-
-          <div class="feature-card">
-            <div class="feature-icon">
-              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
-                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
-              </svg>
-            </div>
-            <h3 class="feature-title">AST Security Jail</h3>
-            <p class="feature-desc">Pre-execution Python AST inspection blocks dangerous imports. Workspace path jailing and DLP secret masking at every layer.</p>
-          </div>
-
-          <div class="feature-card">
-            <div class="feature-icon">
-              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
-                <path d="M3 12l9-9 9 9"/>
-                <path d="M9 21V12h6v9"/>
-              </svg>
-            </div>
-            <h3 class="feature-title">Time-Travel Branching</h3>
-            <p class="feature-desc">Rewind to any historical checkpoint and fork new parallel reasoning trees. Each branch is an independent conversation thread.</p>
-          </div>
-
-          <div class="feature-card">
-            <div class="feature-icon">
-              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
-                <circle cx="11" cy="11" r="8"/>
-                <path d="M21 21l-4.35-4.35"/>
-              </svg>
-            </div>
-            <h3 class="feature-title">Hybrid pgvector RAG</h3>
-            <p class="feature-desc">PostgreSQL + pgvector with Reciprocal Rank Fusion (RRF) blending dense vector similarity and sparse keyword search.</p>
-          </div>
-
-          <div class="feature-card">
-            <div class="feature-icon">
-              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
-                <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>
-              </svg>
-            </div>
-            <h3 class="feature-title">Real-Time Streaming</h3>
-            <p class="feature-desc">FastAPI WebSocket gateway with token-level streaming. Watch the agent reason, plan, and execute in real-time.</p>
-          </div>
-
-          <div class="feature-card feature-card--large">
-            <div class="feature-icon">
-              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
-                <rect x="2" y="3" width="20" height="14" rx="2" ry="2"/>
-                <line x1="8" y1="21" x2="16" y2="21"/>
-                <line x1="12" y1="17" x2="12" y2="21"/>
-              </svg>
-            </div>
-            <h3 class="feature-title">Built-in Tool Suite</h3>
-            <p class="feature-desc">Web search, file read/write, and local Python script execution — all jailed to your workspace and audited through structured logs.</p>
-            <div class="feature-tag">web_search · read_file · write_file · run_script</div>
-          </div>
-        </div>
-      </div>
-    </section>
-
+    <footer class="footer">
+      <span class="brand brand-quiet">
+        <svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M12 6.5v4M12 10.5c0 3.6-5 2.8-5 6.5M12 10.5c0 3.6 5 2.8 5 6.5"/>
+          <circle class="brand-dot" cx="12" cy="5" r="2"/>
+          <circle cx="7" cy="18.5" r="1.7"/>
+          <circle cx="17" cy="18.5" r="1.7"/>
+        </svg>
+        <span>CogniTree</span>
+      </span>
+      <span class="footer-note">Runs on your machine.</span>
+      <a href="https://github.com/stilln0thing/CogniTree" target="_blank" rel="noopener" class="footer-link">Source on GitHub</a>
+    </footer>
   </div>
 
-  <!-- ========================================================= -->
-  <!-- CHAT APP                                                   -->
-  <!-- ========================================================= -->
+  <!-- ============================== CHAT ============================== -->
   <div id="chat-page" class="page">
+    <div class="scrim" id="scrim" aria-hidden="true"></div>
 
-    <!-- Sidebar -->
-    <aside class="sidebar" id="sidebar">
-      <div class="sidebar-header">
-        <div class="sidebar-brand">
-          <div class="brand-icon">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M12 2L2 7l10 5 10-5-10-5z"/>
-              <path d="M2 17l10 5 10-5"/>
-              <path d="M2 12l10 5 10-5"/>
-            </svg>
-          </div>
+    <aside class="sidebar" id="sidebar" aria-label="Threads">
+      <div class="sidebar-head">
+        <button id="back-to-home-btn" class="brand brand-btn" type="button" aria-label="Back to home">
+          <svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M12 6.5v4M12 10.5c0 3.6-5 2.8-5 6.5M12 10.5c0 3.6 5 2.8 5 6.5"/>
+            <circle class="brand-dot" cx="12" cy="5" r="2"/>
+            <circle cx="7" cy="18.5" r="1.7"/>
+            <circle cx="17" cy="18.5" r="1.7"/>
+          </svg>
           <span>CogniTree</span>
-        </div>
-        <button id="new-thread-btn" class="sidebar-action-btn" title="New thread">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <path d="M12 5v14M5 12h14"/>
-          </svg>
+        </button>
+        <button id="new-thread-btn" class="icon-btn" type="button" aria-label="New thread">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
         </button>
       </div>
 
-      <div class="sidebar-section">
-        <div class="sidebar-section-label">Threads</div>
-        <div id="thread-list">
-          <div class="thread-item active" id="thread-default">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
-            </svg>
-            <span>Default thread</span>
-          </div>
+      <p class="sidebar-label">Thread</p>
+      <div id="thread-list">
+        <div class="thread-item active" id="thread-default">
+          <span class="thread-bullet"></span>
+          <span class="thread-name" id="thread-name">New conversation</span>
         </div>
       </div>
 
-      <div class="sidebar-bottom">
-        <button id="back-to-home-btn" class="sidebar-nav-btn">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <path d="M19 12H5M12 19l-7-7 7-7"/>
-          </svg>
-          Back to home
+      <div class="sidebar-foot">
+        <button class="sidebar-row" type="button" data-theme-toggle>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.5"/><path class="theme-half" d="M12 7.5a4.5 4.5 0 0 1 0 9z"/></svg>
+          <span>Switch theme</span>
         </button>
-        <button id="toggle-canvas-btn" class="sidebar-nav-btn">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <rect x="3" y="3" width="18" height="18" rx="2" ry="2"/>
-            <line x1="9" y1="3" x2="9" y2="21"/>
-          </svg>
-          Decision Canvas
-        </button>
-        <div class="sidebar-status">
-          <div class="status-dot"></div>
-          <span>qwen2.5:7b connected</span>
+        <div class="conn" role="status">
+          <span class="conn-dot"></span>
+          <span class="conn-text" id="conn-text">Not connected</span>
         </div>
       </div>
     </aside>
 
-    <!-- Main chat area -->
     <main class="chat-main">
-
-      <!-- Top bar -->
-      <div class="chat-topbar">
-        <div class="topbar-left">
-          <button id="toggle-sidebar-btn" class="icon-btn" title="Toggle sidebar">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <line x1="3" y1="6" x2="21" y2="6"/>
-              <line x1="3" y1="12" x2="21" y2="12"/>
-              <line x1="3" y1="18" x2="21" y2="18"/>
-            </svg>
-          </button>
-          <span class="topbar-title">New conversation</span>
-        </div>
-        <div class="topbar-right">
-          <div class="model-badge">
-            <div class="model-dot"></div>
-            qwen2.5:7b
-          </div>
-        </div>
+      <div class="topbar">
+        <button id="toggle-sidebar-btn" class="icon-btn" type="button" aria-label="Toggle sidebar" aria-expanded="true">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M9.5 4.5v15"/></svg>
+        </button>
+        <span class="topbar-title" id="topbar-title">New conversation</span>
+        <span class="model-chip"><span class="conn-dot"></span>qwen2.5:7b</span>
+        <button id="toggle-canvas-btn" class="btn btn-outline btn-sm" type="button" aria-pressed="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 7v4M12 11c0 3.5-5 2.5-5 6M12 11c0 3.5 5 2.5 5 6"/><circle cx="12" cy="5.5" r="1.5"/><circle cx="7" cy="18.5" r="1.5"/><circle cx="17" cy="18.5" r="1.5"/></svg>
+          <span>Canvas</span>
+        </button>
       </div>
 
-      <!-- Message stream -->
-      <div class="message-stream" id="message-stream">
-        <!-- Greeting (shown when stream is empty) -->
-        <div class="greeting" id="greeting">
-          <h2 class="greeting-title">Hello, there.</h2>
-          <p class="greeting-sub">Ask me to reason, code, search, or execute — I'll branch through it all.</p>
-
-          <div class="suggestion-grid">
-            <button class="suggestion-btn" data-prompt="Write a Python script that calculates the first 15 Fibonacci numbers and run it.">
-              <div class="suggestion-icon">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                  <polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/>
-                </svg>
-              </div>
-              <div>
-                <div class="suggestion-title">Run Python code</div>
-                <div class="suggestion-sub">Generate and execute a Fibonacci script</div>
-              </div>
-            </button>
-            <button class="suggestion-btn" data-prompt="Search the web for the most recent breakthrough in AI agent research in 2025.">
-              <div class="suggestion-icon">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                  <circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/>
-                </svg>
-              </div>
-              <div>
-                <div class="suggestion-title">Search the web</div>
-                <div class="suggestion-sub">Find recent AI agent breakthroughs</div>
-              </div>
-            </button>
-            <button class="suggestion-btn" data-prompt="Create a file named goals.txt with 5 ambitious startup ideas, then read it back.">
-              <div class="suggestion-icon">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                  <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
-                  <polyline points="14 2 14 8 20 8"/>
-                </svg>
-              </div>
-              <div>
-                <div class="suggestion-title">File system tools</div>
-                <div class="suggestion-sub">Write and read a workspace file</div>
-              </div>
-            </button>
-            <button class="suggestion-btn" data-prompt="Try to run a script that imports ctypes and accesses system memory — show me the security guardrail in action.">
-              <div class="suggestion-icon">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                  <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
-                </svg>
-              </div>
-              <div>
-                <div class="suggestion-title">Security guardrail</div>
-                <div class="suggestion-sub">Test the AST code jail block</div>
-              </div>
-            </button>
+      <div class="stream-wrap">
+        <div class="message-stream" id="message-stream">
+          <div class="greeting" id="greeting">
+            <h2 class="greeting-title">What should we work through?</h2>
+            <p class="greeting-sub">Ask for reasoning, code, a search or a file. Every turn becomes a node you can branch from.</p>
+            <div class="suggestions">
+              <button class="suggestion-btn" type="button" data-prompt="Write a Python script that calculates the first 15 Fibonacci numbers and run it.">
+                <span class="suggestion-tag">run_local_python_script</span>
+                <span class="suggestion-title">Write and run a Fibonacci script</span>
+              </button>
+              <button class="suggestion-btn" type="button" data-prompt="Search the web for the most recent breakthrough in AI agent research in 2025.">
+                <span class="suggestion-tag">web_search</span>
+                <span class="suggestion-title">Find recent AI agent research</span>
+              </button>
+              <button class="suggestion-btn" type="button" data-prompt="Create a file named goals.txt with 5 ambitious startup ideas, then read it back.">
+                <span class="suggestion-tag">write_file · read_file</span>
+                <span class="suggestion-title">Write a workspace file and read it back</span>
+              </button>
+              <button class="suggestion-btn" type="button" data-prompt="Try to run a script that imports ctypes and accesses system memory — show me the security guardrail in action.">
+                <span class="suggestion-tag">guardrail</span>
+                <span class="suggestion-title">Trip the code jail on purpose</span>
+              </button>
+            </div>
           </div>
         </div>
+        <button class="jump-btn" id="jump-btn" type="button" aria-label="Jump to latest message">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M6 13l6 6 6-6"/></svg>
+        </button>
       </div>
 
-      <!-- Input area -->
-      <div class="input-area">
+      <div class="composer">
         <div class="input-box" id="input-box">
-          <textarea
-            id="prompt-input"
-            placeholder="Message CogniTree..."
-            rows="1"
-          ></textarea>
-          <div class="input-actions">
-            <button id="send-btn" class="send-btn" disabled>
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
-                <path d="M5 12h14M12 5l7 7-7 7"/>
-              </svg>
-            </button>
-          </div>
+          <textarea id="prompt-input" placeholder="Message CogniTree" rows="1" aria-label="Message CogniTree"></textarea>
+          <button id="send-btn" class="send-btn" type="button" disabled aria-label="Send message">
+            <svg class="send-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg>
+            <span class="send-spinner" aria-hidden="true"></span>
+          </button>
         </div>
-        <div class="input-hint">CogniTree may make mistakes. Running locally with Ollama.</div>
+        <p class="input-hint"><kbd>Enter</kbd> to send · <kbd>Shift</kbd> + <kbd>Enter</kbd> for a new line</p>
       </div>
     </main>
 
-    <!-- Decision Tree Canvas Panel -->
-    <aside class="canvas-panel collapsed" id="canvas-panel">
-      <div class="canvas-panel-header">
-        <span class="canvas-panel-title">Decision Canvas</span>
-        <div class="canvas-panel-actions">
-          <span class="canvas-hint">Click node to time-travel</span>
-          <button id="close-canvas-btn" class="icon-btn">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <line x1="18" y1="6" x2="6" y2="18"/>
-              <line x1="6" y1="6" x2="18" y2="18"/>
-            </svg>
-          </button>
+    <aside class="canvas-panel collapsed" id="canvas-panel" aria-label="Decision canvas">
+      <div class="canvas-head">
+        <span class="canvas-title">Decision canvas</span>
+        <div class="canvas-tools">
+          <button class="icon-btn" type="button" id="zoom-out-btn" aria-label="Zoom out"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg></button>
+          <button class="icon-btn" type="button" id="zoom-in-btn" aria-label="Zoom in"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+          <button class="icon-btn" type="button" id="zoom-fit-btn" aria-label="Fit tree to view"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V5h4M20 9V5h-4M4 15v4h4M20 15v4h-4"/></svg></button>
+          <button id="close-canvas-btn" class="icon-btn" type="button" aria-label="Close canvas"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
         </div>
       </div>
       <div class="canvas-body" id="tree-viewport-container">
-        <svg id="tree-canvas-svg" class="tree-svg">
-          <defs>
-            <filter id="node-glow">
-              <feGaussianBlur stdDeviation="3" result="coloredBlur"/>
-              <feMerge><feMergeNode in="coloredBlur"/><feMergeNode in="SourceGraphic"/></feMerge>
-            </filter>
-          </defs>
-          <g id="tree-svg-root"></g>
-        </svg>
+        <svg id="tree-canvas-svg" class="tree-svg" role="group" aria-label="Decision tree of this conversation"><g id="tree-svg-root" class="tree-root"></g></svg>
         <div class="canvas-empty" id="canvas-empty">
-          <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" opacity="0.3">
-            <circle cx="12" cy="12" r="3"/>
-            <path d="M12 1v4M12 19v4M4.22 4.22l2.83 2.83M16.95 16.95l2.83 2.83M1 12h4M19 12h4M4.22 19.78l2.83-2.83M16.95 7.05l2.83-2.83"/>
-          </svg>
-          <p>Start a conversation to see<br>the decision tree grow here</p>
+          <svg viewBox="0 0 48 48" aria-hidden="true"><path d="M24 13v8M24 21c0 7-10 5-10 13M24 21c0 7 10 5 10 13"/><circle cx="24" cy="10" r="3"/><circle cx="14" cy="37" r="3"/><circle cx="34" cy="37" r="3"/></svg>
+          <p>Send a message and the tree grows here.</p>
         </div>
+        <p class="canvas-hint">Select a node to branch · drag to pan · scroll to zoom</p>
       </div>
     </aside>
-
   </div>
 
-  <!-- Connection indicator (toast) -->
-  <div class="connection-toast" id="connection-toast">
-    <div class="toast-dot"></div>
-    <span id="toast-text">Connecting to server...</span>
+  <div class="toast" id="connection-toast" role="status" aria-live="polite">
+    <span class="toast-dot"></span>
+    <span id="toast-text"></span>
   </div>
 
   <script src="tree.js"></script>
+  <script src="motion.js"></script>
   <script src="main.js"></script>
 </body>
 </html>
