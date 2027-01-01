@@ -57,3 +57,5 @@ python_backend/storage/
 workspace/*
 !workspace/knowledge/
 !workspace/knowledge/**
+
+docs

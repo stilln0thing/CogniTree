@@ -1,26 +1,60 @@
-# CogniTree — Stateful Tree-Native Autonomous AI Agent Platform
+# CogniTree — Stateful, Branching AI Agent Workspace
 
 [![LangGraph](https://img.shields.io/badge/Orchestration-LangGraph%20StateGraph-blue?logo=python)](https://github.com/langchain-ai/langgraph)
 [![FastAPI](https://img.shields.io/badge/Backend-FastAPI%20%26%20Uvicorn-009688?logo=fastapi)](https://fastapi.tiangolo.com)
 [![Ollama](https://img.shields.io/badge/LLM-Local%20Ollama%20(Free)-000000?logo=ollama)](https://ollama.com)
-[![pgvector](https://img.shields.io/badge/Vector%20Store-PostgreSQL%20%2B%20pgvector-336791?logo=postgresql)](https://github.com/pgvector/pgvector)
+[![SQLite](https://img.shields.io/badge/Checkpoints-SQLite%20(WAL)-003B57?logo=sqlite)](https://www.sqlite.org)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python)](https://www.python.org)
-[![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
 
-> **CogniTree** is a high-performance, local-first autonomous AI agent platform designed for complex multi-turn reasoning, stateful conversational branching, and zero-cost local execution with **Ollama (`qwen2.5:7b`)**. Built with an async **FastAPI** streaming gateway, a multi-node **LangGraph** engine, **pgvector** hybrid RAG, dynamic context pruning, AST security guardrails, and an interactive **Shadcn SVG Decision Tree Canvas**.
+> **CogniTree** is a local-first, stateful AI agent workspace built with an async
+> **FastAPI** gateway, a multi-node **LangGraph** engine, durable **SQLite**
+> checkpoints, copy-on-fork conversation branching, context pruning, local hybrid
+> retrieval with Reciprocal Rank Fusion (RRF), defense-in-depth tool guardrails,
+> and an interactive **vanilla JavaScript SVG decision-tree canvas**. It runs
+> against local **Ollama** (`qwen2.5:7b`) out of the box, or an OpenAI model when
+> `OPENAI_API_KEY` is set.
+
+---
+
+## 📌 Project Status & Scope
+
+CogniTree is a single-node engineering prototype for local development. This
+table is the source of truth for what is implemented today:
+
+| Area | Implemented | Not implemented / out of scope |
+|---|---|---|
+| **Agent graph** | LangGraph `StateGraph`: `planner → agent → should_continue → tools \| recovery \| END`, with `tools/recovery → agent` edges. A two-strike recovery loop breaks repeated tool failures. | The registered `evaluator` node is a no-op placeholder and has no edges; answer-quality scoring is not implemented. The planner is a deterministic keyword/length heuristic, not an LLM planner. |
+| **Streaming gateway** | WebSocket `/ws` with `token`, `tool_start`, `tool_done`, `done` (carrying a real `checkpoint_id`), `error`, and `ping`/`pong`. REST: `/health`, `/api/telemetry`, OpenAPI docs. | No SSE endpoint. WebSocket payloads are parsed with raw `json.loads` (no dedicated Pydantic event schema). No authentication, authorization, or tenant isolation. |
+| **Persistence** | `AsyncSqliteSaver` at `CHECKPOINT_DB` (SQLite WAL) opened in the FastAPI lifespan, with a `MemorySaver` fallback if SQLite cannot be opened. | No PostgreSQL/pgvector checkpointer backend. |
+| **Branching** | `branch_from: {thread_id, checkpoint_id}` forks the state of a completed turn into a new thread via `aget_state` + `aupdate_state`; the source thread is untouched. | Branching requires a completed turn with a stored `checkpoint_id`. |
+| **Context pruning** | Failed tool outputs are tombstoned after a later success of the same tool, bulky outputs are truncated (2,000-char cap), and long histories are compacted to a ~4,000-token estimated budget. Summaries are cached by SHA-256 of the block. | Token counts are approximate (~4 chars/token), not tokenizer-exact. |
+| **Retrieval (RAG)** | Lazy, mtime-checked index of `.md`/`.txt` files under `AGENT_KB_DIR`; 1,200-char chunks; in-memory `SimpleVectorStore` with deterministic 256-dimensional hashed bag-of-words embeddings, exact term-overlap keyword search, and RRF (`k=60`). | Not a vector database and not semantic embeddings from a trained model. No persistence of the index across restarts and no chunk overlap. No pgvector implementation ships in the codebase. |
+| **Tools** | `read_file`, `write_file`, `web_search` (DuckDuckGo/ddgs), `run_local_python_script` (AST check + `python -I` subprocess + 10s timeout + stripped env), `search_knowledge_base`. Blocking tools are dispatched one at a time via `asyncio.to_thread` to keep the event loop responsive. | Tool calls run sequentially within a turn, not concurrently. |
+| **Security** | Path jail using `realpath`/`commonpath` plus a forbidden-path list; AST gate for dangerous calls/imports; DLP regex redaction of common secret formats; subprocess environment stripping. | These are guardrails, **not a hardened sandbox**. The path jail does not constrain code executed by the Python tool. Do not run untrusted code or expose the server publicly without OS-level isolation. |
+| **Frontend** | Vanilla HTML/CSS/JS UI at `/ui`: SVG tree canvas with Bezier connectors, WebSocket streaming, time-travel branching. | No framework/build step, automated UI tests, or hosted demo. |
+| **Quality** | 80 offline tests (`python -m pytest`) with the LLM faked, plus a reproducible context-pruning benchmark. | No CI pipeline, Docker image, or deployment configuration. |
 
 ---
 
 ## 🌟 Why CogniTree?
 
-Traditional AI assistants force users into linear, fragile chat threads where context bloat burns tokens and dead-end tool failures pollute reasoning. **CogniTree solves this with a tree-native architecture:**
+Traditional AI assistants force users into linear, fragile chat threads where
+context bloat burns tokens and dead-end tool failures pollute reasoning.
+CogniTree explores a tree-native alternative:
 
-- 🌿 **Interactive Decision Tree Canvas**: Explore multiple parallel lines of reasoning on an interactive SVG canvas with smooth cubic Bezier connectors. Time-travel rewind to any previous turn and fork new branches instantaneously.
-- 🦙 **100% Free Local Execution**: Native out-of-the-box support for Ollama models (`qwen2.5:7b`, `llama3.2`, `mistral`) running entirely on your local machine with zero API costs.
-- ✂️ **Dynamic Context Pruning**: Algorithmic compaction that tombstones failed tool retries, truncates bulky outputs, and hierarchically summarizes historical turns—cutting token costs by over 40%.
-- 🔍 **Hybrid RAG & Reranking**: Local hybrid retrieval combining vector similarity with keyword search via Reciprocal Rank Fusion (RRF), with an optional PostgreSQL + pgvector production backend.
-- 🛡️ **Zero-Crash Stateful Checkpointing**: Durable persistence powered by `AsyncSqliteSaver` (with zero-configuration local fallback) preserving complete execution histories across application restarts.
-- 🔒 **Defense-in-Depth Security**: Cross-platform path jailing (`is_path_safe`), AST static code analysis (`check_python_ast`), and DLP secret masking (`sanitize_output`).
+- 🌿 **Interactive Decision Tree Canvas**: Explore parallel lines of reasoning on
+  an SVG canvas and fork a new branch from any completed turn.
+- 🦙 **Local-First Default**: Uses Ollama (`qwen2.5:7b`) with no API key required,
+  or an OpenAI model when `OPENAI_API_KEY` is set.
+- ✂️ **Dynamic Context Pruning**: Tombstones resolved failed tool outputs,
+  truncates bulky outputs, and compacts historical turns to stay inside a token
+  budget.
+- 🔍 **Hybrid Local Retrieval & RRF**: Merges cosine similarity over hashed
+  bag-of-words vectors with exact term-overlap keyword search.
+- 💾 **Durable Checkpoints**: SQLite persistence (`AsyncSqliteSaver`) preserves
+  conversation state across server restarts.
+- 🔒 **Defense-in-Depth Guardrails**: Workspace path jailing, AST static checks,
+  and DLP secret masking—with documented limitations.
 
 ---
 
@@ -28,45 +62,44 @@ Traditional AI assistants force users into linear, fragile chat threads where co
 
 ```
 ┌─────────────────────────────────────────────────────────────┐
-│                       Web Canvas UI                         │
-│  - Vanilla JavaScript (ES6+) + Modern Shadcn CSS            │
-│  - Interactive SVG Decision Tree (Cubic Bezier Connectors)  │
-│  - Real-time token streaming & Time-travel node brancher    │
-└──────────────────────────────▲──────────────────────────────┘
-                               │ ws://localhost:8765 / HTTP REST & SSE
+│                    Web UI (web_ui/, /ui)                    │
+│  - Vanilla JavaScript (ES6+) + CSS, no build step           │
+│  - SVG decision tree with Bezier connectors                 │
+│  - WebSocket streaming + branch-from-checkpoint UI          │
+└──────────────────────────────┬──────────────────────────────┘
+                               │ ws://localhost:8765/ws
 ┌──────────────────────────────▼──────────────────────────────┐
-│                 FastAPI Gateway (python_backend/server)     │
-│  ┌───────────────────────────────────────────────────────┐  │
-│  │ FastAPI Application (main.py, routes/ws.py, rest.py)  │  │
-│  │ - Structured Event Schema Validation (Pydantic v2)    │  │
-│  │ - Dynamic CORS & 5h/24h Rolling Token Telemetry       │  │
-│  │ - REST Endpoints (/health), OpenAPI, & SSE Stream     │  │
-│  └───────────────────────────▲───────────────────────────┘  │
-│                              │                              │
-│  ┌───────────────────────────▼───────────────────────────┐  │
-│  │ LangGraph Multi-Node Engine (python_backend/engine)   │  │
-│  │ - StateGraph: Planner -> Agent -> Evaluator -> Tools  │  │
-│  │ - Async Token Streaming via Ollama qwen2.5:7b         │  │
-│  │ - Dynamic Context Pruner (Tombstoning & Truncation)   │  │
-│  │ - Centralized Production Logger (Structured Formatting)│ │
-│  └───────────▲───────────────────▲───────────────────▲───┘  │
-│              │                   │                   │       │
-│  ┌───────────▼───────────┐ ┌─────▼───────────┐ ┌─────▼─────┐ │
-│  │ Dual Checkpoint Store │ │ pgvector & RAG  │ │ Observ.   │ │
-│  │ - AsyncPostgresSaver  │ │ - VectorStore   │ │ - Logger  │ │
-│  │ - AsyncSqliteSaver    │ │ - Embeddings    │ │ - Telemetry│ │
-│  └───────────────────────┘ └─────────────────┘ └───────────┘ │
-│                              ▲                               │
-│  ┌───────────────────────────┴───────────────────────────┐  │
-│  │ Defense-in-Depth Security & Tool Suite (python_tools) │  │
-│  │ - AST analysis, workspace path jail, secret masking   │  │
-│  │ - DuckDuckGo web search, Python execution, file tools │  │
-│  └───────────────────────────────────────────────────────┘  │
-└─────────────────────────────────────────────────────────────┘
+│             FastAPI Gateway (python_backend/server)         │
+│  main.py, routes/ws.py, routes/rest.py                      │
+│  - WebSocket events: token, tool_start, tool_done,          │
+│    done (with checkpoint_id), error                         │
+│  - REST: /health, /api/telemetry, OpenAPI docs              │
+│  - Rolling in-memory 5h/24h token telemetry                 │
+└──────────────────────────────┬──────────────────────────────┘
+                               │
+┌──────────────────────────────▼──────────────────────────────┐
+│           LangGraph Engine (python_backend/engine)          │
+│  planner → agent → should_continue                          │
+│             ├──→ tools ──┐                                  │
+│             ├──→ recovery┤                                  │
+│             └──→ END     │                                  │
+│             agent ←──────┘                                  │
+│  - Context pruning before each model call                   │
+│  - Token streaming via AsyncOpenAI-compatible client        │
+│  - Blocking tools dispatched with asyncio.to_thread         │
+└───────┬──────────────────────┬──────────────────────┬───────┘
+        │                      │                      │
+┌───────▼──────────┐ ┌─────────▼──────────┐ ┌─────────▼───────┐
+│ Checkpoints      │ │ Retrieval (RAG)    │ │ Tool suite      │
+│ AsyncSqliteSaver │ │ In-memory store    │ │ read/write file │
+│ (MemorySaver     │ │ 256-d hashed BoW   │ │ web search      │
+│  fallback)       │ │ + keyword + RRF    │ │ Python subproc  │
+│                  │ │                    │ │ knowledge base  │
+└──────────────────┘ └────────────────────┘ └─────────────────┘
 ```
 
-> Component-by-component deep-dive — request lifecycle, routing tables, the
-> pruning pipeline, an RRF worked example, and design trade-offs — lives in
+> Component-by-component deep-dive — request lifecycle, pruning pipeline, RRF
+> worked example, checkpoint/branching semantics, and trade-offs — lives in
 > [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 
 ---
@@ -74,35 +107,61 @@ Traditional AI assistants force users into linear, fragile chat threads where co
 ## ⚡ Key Engineering Highlights
 
 ### 1. Multi-Node LangGraph Loop & Model Flexibility
-Decomposes complex user requests into discrete, observable steps:
-- **`planner`**: Intelligent task decomposition formulating execution plans before actions start.
-- **`agent`**: Async token-by-token streaming using free local **Ollama (`qwen2.5:7b`)** or cloud **OpenAI GPT-4o**.
-- **`tools`**: Concurrent async tool execution with dynamic dispatch and parameter fallbacks.
-- **`evaluator` & `recovery`**: Two-strike self-healing guardrail. On repeated tool failure, routes to `recovery` with reflection guidance before terminating infinite loops.
+- **`planner`**: Deterministic heuristic that detects likely multi-step requests
+  and injects a short plan into the agent's system prompt. It also resets
+  per-turn iteration/recovery/failure counters. Simple prompts skip planning.
+- **`agent`**: Streams tokens via an OpenAI-compatible API targeting local
+  **Ollama** (`qwen2.5:7b`) or OpenAI cloud when a key is configured. Tool-call
+  argument fragments are accumulated across stream chunks.
+- **`should_continue`**: Conditional router in `evaluator.py`. Sends tool calls
+  to `tools`, repeated failing tool rounds to `recovery`, and final answers to
+  `END`. A hard iteration cap prevents infinite loops.
+- **`tools`**: Sequentially dispatches requested tools on worker threads using
+  `asyncio.to_thread` so blocking file/network/subprocess work does not freeze
+  the FastAPI event loop. Emits `tool_start`/`tool_done` events.
+- **`recovery`**: After two consecutive all-failed tool rounds, injects
+  reflection guidance and resets the failure counter. After two recovery
+  strikes the turn ends.
+- **`evaluator`**: Registered no-op placeholder, currently unwired.
 
 ### 2. Algorithmic Context Pruning & Tombstoning
-- **Dead-end Tombstoning**: Verbose tracebacks and failed commands are replaced with single-line tombstones as soon as a retry succeeds, preventing catastrophic hallucination loops.
-- **Bulky Output Truncation**: Intelligently samples head/tail snippets of large outputs (>400 tokens) with reduction markers.
-- **SHA-256 Block Summarization**: Progressively summarizes historical conversation blocks and caches summaries using deterministic SHA-256 keys.
+- **Dead-end Tombstoning**: Verbose failed tool outputs are replaced with
+  single-line tombstones once a later call to the same tool succeeds, preventing
+  repetitive failure context from dominating prompts.
+- **Bulky Output Truncation**: Tool outputs are capped at 2,000 characters with
+  head/tail snippets and reduction markers.
+- **Budget Summarization**: When the estimated prompt exceeds the ~4,000-token
+  budget, older blocks are progressively summarized. Summaries are cached using
+  deterministic SHA-256 block keys.
+- **Non-destructive view**: Pruning happens on the message view passed to the
+  model; the stored checkpoint history remains intact for branching.
 
-### 3. Hybrid RAG with Reciprocal Rank Fusion (RRF)
-- **Default local store**: Deterministic hashed bag-of-words embeddings over `AGENT_KB_DIR`; no API or database required.
-- **Optional pgvector backend**: Swap the local store for PostgreSQL + pgvector for production-scale retrieval.
-- **Reciprocal Rank Fusion (RRF)**: Merges lexical keyword search and vector ranking lists:
+### 3. Hybrid Local Retrieval with Reciprocal Rank Fusion (RRF)
+- **Zero-config local store**: Deterministic 256-dimensional hashed
+  bag-of-words embeddings over `.md`/`.txt` files in `AGENT_KB_DIR`; no API or
+  database required.
+- **Lexical search**: Exact token-overlap scoring over the same chunks.
+- **Reciprocal Rank Fusion (RRF)**: Merges the vector and keyword rankings:
   $$RRF(d) = \sum_{m \in M} \frac{1}{60 + \text{rank}_m(d)}$$
+- **Upgrade path**: `_embed` is isolated in `rag/vectorstore.py`, so a real
+  embedding model or vector database can replace the local store without
+  changing tool callers. It is not implemented today.
 
-### 4. Production-Grade Structured Logging
+### 4. Structured Logging & Telemetry
 - Centralized `logging` format: `[TIMESTAMP] [LOG_LEVEL] [MODULE] Message`.
-- Clean operational logs tracking graph initialization, node transitions, execution durations, tool outputs, and security checks.
+- Operational logs track graph initialization, node transitions, tool calls,
+  security checks, and durations.
+- In-memory rolling 5-hour and 24-hour token telemetry exposed at
+  `/api/telemetry` (recorded when the model provider returns usage stats).
 
 ---
 
 ## 📊 Benchmarks — measured, reproducible
 
-`python -m benchmarks.benchmark_context_pruning` replays deterministic conversation
-scenarios and measures **cumulative prompt tokens** (the sum over every model call)
-with the pruner on vs. off, using production defaults (4,000-token budget,
-2,000-char truncation cap):
+`python -m benchmarks.benchmark_context_pruning` replays deterministic
+conversation scenarios and measures **cumulative prompt tokens** (the sum over
+every model call) with the pruner on vs. off, using production defaults
+(4,000-token budget, 2,000-char truncation cap):
 
 | Scenario | Model calls | Raw tokens | Pruned tokens | Reduction | Peak prompt raw → pruned |
 |---|---:|---:|---:|---:|---|
@@ -111,11 +170,9 @@ with the pruner on vs. off, using production defaults (4,000-token budget,
 | long history (20 turns) | 47 | 139,961 | 124,094 | 11.3% | 5,899 → 4,058 |
 | **mixed workload (headline)** | 46 | 662,457 | 145,768 | **78.0%** | 34,878 → 3,999 |
 
-Pruning overhead: mean **0.47 ms** per model call (p95 1.2 ms) — noise next to any
-LLM round-trip. The peak-prompt column is the one that matters for local models:
-without pruning, a 12-turn mixed session blows past a 7B model's context window;
-with it, every call stays under ~4k tokens. Stage attribution (tombstoning vs
-truncation vs summarization) and the raw run report:
+Pruning overhead on the mixed-workload replay: mean **0.53 ms** (median 0.46 ms,
+p95 1.33 ms, max 1.50 ms) per model call. Stage attribution (tombstoning vs.
+truncation vs. summarization), cache measurements, and the raw run report:
 [`benchmarks/results/context_pruning_benchmark.md`](benchmarks/results/context_pruning_benchmark.md).
 
 ---
@@ -124,16 +181,31 @@ truncation vs summarization) and the raw run report:
 
 | Tool | Capabilities |
 |---|---|
-| `web_search` | Live internet search via DuckDuckGo / ddgs |
-| `run_local_python_script` | Subprocess Python execution with AST code checking and subprocess isolation |
-| `read_file` / `write_file` | Filesystem operations strictly jailed to `AGENT_WORK_DIR` |
-| `search_knowledge_base` | Hybrid vector + keyword retrieval over `AGENT_KB_DIR` |
+| `web_search` | Live internet search via DuckDuckGo / `ddgs` |
+| `run_local_python_script` | AST-checked Python execution in a `python -I` subprocess with a 10s timeout and stripped environment |
+| `read_file` / `write_file` | Filesystem operations confined to `AGENT_WORK_DIR` by the path jail |
+| `search_knowledge_base` | Local hybrid vector + keyword retrieval over `AGENT_KB_DIR` |
+
+Tool calls within a turn execute sequentially. Output from web search, the
+Python runner, and the knowledge base passes through DLP secret masking.
 
 ### 🔒 Defense-in-Depth Guardrails (`security.py`)
-- **Workspace Path Jail (`is_path_safe`)**: Confines all file operations strictly inside `AGENT_WORK_DIR`.
-- **System Blocklist**: System folders (`~/.ssh`, `~/.aws`, `~/.bashrc`, `/etc`, `C:\Windows`) are unconditionally blocked.
-- **AST Static Code Analysis (`check_python_ast`)**: Pre-execution AST inspection blocks dangerous modules (`ctypes`, `pty`, `winreg`) and dynamic execution primitives (`eval`, `exec`).
-- **DLP Secret Masking (`sanitize_output`)**: Automatic redaction of OpenAI, GitHub, and AWS API keys or private keys in tool outputs.
+- **Workspace Path Jail (`is_path_safe`)**: Resolves paths with `realpath` and
+  checks containment with `commonpath` so `..` and symlink escapes are rejected.
+- **System Path Blocklist**: Rejects sensitive patterns such as `.ssh`, `.aws`,
+  `.env`, `/etc/`, and `Windows\System32`.
+- **AST Static Code Analysis (`check_python_ast`)**: Pre-execution AST inspection
+  blocks dangerous modules (`ctypes`, `pty`, `winreg`, `subprocess`, `socket`,
+  etc.) and dynamic execution primitives (`eval`, `exec`, `compile`,
+  `__import__`).
+- **DLP Secret Masking (`sanitize_output`)**: Regex redaction of OpenAI, GitHub,
+  and AWS keys or private-key blocks in tool output.
+
+Guardrails raise the cost of accidental or prompt-injected dangerous actions;
+they are **not** a sandbox. The AST gate is syntactic and the path jail does not
+confine code run by the Python tool. See
+[Security Trust Model](#-security-trust-model) and
+[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 
 ---
 
@@ -141,7 +213,8 @@ truncation vs summarization) and the raw run report:
 
 ### Prerequisites
 - Python 3.11+
-- [Ollama](https://ollama.com) (for 100% free local model execution)
+- [Ollama](https://ollama.com) for free local model execution (or an
+  `OPENAI_API_KEY` for cloud models)
 
 ### 1. Model Setup (Ollama)
 ```bash
@@ -166,7 +239,9 @@ python python_backend/server/main.py
 ```
 
 ### 3. Access Web UI Canvas
-Open **`http://localhost:8765/ui`** in your browser!
+Open **`http://localhost:8765/ui`** in your browser. REST health check:
+`http://localhost:8765/health`; token telemetry:
+`http://localhost:8765/api/telemetry`.
 
 ---
 
@@ -182,9 +257,9 @@ Key settings:
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `OPENAI_API_KEY` | empty | Use OpenAI Cloud when set; otherwise local Ollama |
-| `MODEL` | `gpt-4o-mini` | Cloud model name |
-| `OLLAMA_HOST` / `OLLAMA_MODEL` | `localhost:11434/v1` / `qwen2.5:7b` | Local model endpoint |
+| `OPENAI_API_KEY` | empty | When set, uses OpenAI cloud instead of local Ollama |
+| `MODEL` | `gpt-4o-mini` (code default; `.env.example` uses `gpt-4o`) | Cloud model name |
+| `OLLAMA_HOST` / `OLLAMA_MODEL` | `http://localhost:11434/v1` / `qwen2.5:7b` | Local model endpoint |
 | `AGENT_WORK_DIR` | `./workspace` | Filesystem jail for file tools |
 | `AGENT_KB_DIR` | `./workspace/knowledge` | Local RAG knowledge folder (`.md` / `.txt`) |
 | `CHECKPOINT_DB` | `python_backend/storage/checkpoints.sqlite` | Durable LangGraph checkpoints |
@@ -193,9 +268,12 @@ Key settings:
 
 ### Local Knowledge Base (RAG)
 
-Drop `.md` or `.txt` files into `workspace/knowledge/`. The agent can then call the
-`search_knowledge_base` tool; retrieval is hybrid vector + keyword search fused with
-Reciprocal Rank Fusion. No external embedding API or database is required.
+Drop `.md` or `.txt` files into `workspace/knowledge/` (or `AGENT_KB_DIR`). The
+agent can then call `search_knowledge_base`; files are chunked at 1,200 chars and
+lazily re-indexed when paths or modification times change. Retrieval fuses
+hashed-embedding vector similarity and keyword overlap with RRF. No external
+embedding API or database is required. The index is in memory and rebuilt when
+the server restarts.
 
 ---
 
@@ -218,11 +296,14 @@ faked in tests, so no network or Ollama is required.
 
 ## 🔒 Security Trust Model
 
-The guardrails are **defense-in-depth, not a hardened sandbox**. They block common
-accidents and prompt-injected actions (path traversal/symlink escape, dangerous AST
-nodes, obvious process/socket primitives, hard-coded secret leaks). Do not run
-untrusted code or expose the server to the public internet without an OS-level
-sandbox (container, VM, seccomp, or similar).
+The guardrails are **defense-in-depth, not a hardened sandbox**. They block
+common accidents and prompt-injected actions (path traversal/symlink escape,
+dangerous AST nodes, obvious process/socket primitives, hard-coded secret
+leaks). The AST check is syntactic, and filesystem confinement applies to the
+`read_file`/`write_file` tools — not to arbitrary code executed by the Python
+tool. Do not run untrusted code or expose the server to the public internet:
+there is no authentication or OS-level sandbox (container, VM, seccomp, or
+similar).
 
 ---
 
@@ -230,15 +311,15 @@ sandbox (container, VM, seccomp, or similar).
 
 | Layer | Technologies |
 |---|---|
-| **Frontend UI** | HTML5, Vanilla JavaScript (ES6+), SVG Bezier Canvas, Shadcn Dark Theme |
-| **Backend Gateway** | FastAPI, Uvicorn, Pydantic v2, WebSockets, Server-Sent Events (SSE) |
-| **Agent Core** | LangGraph, LangChain Core, OpenAI Python SDK |
+| **Frontend UI** | HTML5, Vanilla JavaScript (ES6+), SVG Bezier Canvas, custom CSS |
+| **Backend Gateway** | FastAPI, Uvicorn, WebSockets, JSON messages |
+| **Agent Core** | LangGraph, LangChain Core, OpenAI Python SDK (AsyncOpenAI) |
 | **Local LLM Engine** | Ollama (`qwen2.5:7b`), AsyncOpenAI client compatibility |
-| **Data & Retrieval** | Durable SQLite checkpoints (LangGraph), local hybrid RAG, optional PostgreSQL + pgvector, RRF Fusion |
-| **Security & Utilities** | AST Static Analysis, Subprocess Isolation, DLP Regex Masking, DuckDuckGo Search |
+| **Data & Retrieval** | LangGraph `AsyncSqliteSaver` (SQLite WAL), in-memory hashed-embedding + keyword hybrid retrieval, RRF fusion |
+| **Security & Utilities** | AST Static Analysis, Python `-I` subprocess isolation, DLP Regex Masking, DuckDuckGo Search |
 
 ---
 
 ## 📄 License
 
-Distributed under the **Apache License 2.0**. See [`LICENSE`](LICENSE) for more information.
+No license file is currently included in this repository.

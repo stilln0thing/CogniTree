@@ -176,10 +176,10 @@ Zero-dependency local RAG — no embedding API, no database.
 LangGraph checkpoints are keyed by `thread_id` (a conversation line in the tree)
 plus a monotonically growing `checkpoint_id` per super-step.
 
-- **Store** (`python_backend/server/dependencies.py` + `main.py`): durable
+- **Store** (`python_backend/server/main.py` lifespan): durable
   `AsyncSqliteSaver` at `CHECKPOINT_DB` by default; zero-configuration. A
   `MemorySaver` fallback keeps imports (tests, examples) working without a
-  server. PostgreSQL is the optional production path.
+  server or if SQLite cannot be opened.
 - **Branching** (`engine/graph.py::seed_thread_from_checkpoint`): reads the
   source snapshot via `aget_state`, copies the state keys `messages, plan,
   attached_files, iteration, recovery_count, tool_failures, warned_signatures`
@@ -247,8 +247,9 @@ local), `PORT`, `CORS_ORIGINS`.
   (`[time] [level] [cognitree.module] message`), covering graph transitions,
   tool dispatch results, security decisions, and token usage.
 - **Token telemetry** (`server/dependencies.py`): thread-safe rolling log;
-  `/health` reports `tokens_5h` / `tokens_24h`. Entries older than 24h are
-  pruned in place, so memory stays bounded regardless of uptime.
+  `/api/telemetry` reports `tokens_5h` / `tokens_24h` (`/health` only returns
+  service status). Entries older than 24h are pruned in place, so memory stays
+  bounded regardless of uptime.
 
 ---
 
@@ -260,7 +261,7 @@ local), `PORT`, `CORS_ORIGINS`.
 | Prune per call as a view | compact state in place | the durable history stays complete for checkpoint/branch replay; pruning is cheap (sub-ms) and cache-friendly |
 | Deterministic heuristic planner | LLM planner | no extra call on the hot path; the agent already reasons (see `decisions.md`) |
 | Hashed bag-of-words embeddings | real embedding model | zero-config local RAG; `_embed` is one function to swap |
-| SQLite checkpointer default | Postgres everywhere | zero-configuration durability for local use; Postgres is a config change, not a code change |
+| SQLite checkpointer default | in-memory only or external database | durable local persistence with zero external infrastructure |
 | `asyncio.to_thread` for tools | sync-in-async or worker pool | tools are blocking by nature (subprocess, network, files); one line per call keeps the event loop responsive without new infrastructure |
 | Tombstone only after same-tool success | tombstone on timeout | a failure the model might still need to reason about must stay visible; resolution is the signal that it is now safe to forget |
 | Content-addressed summary cache (SHA-256) | LRU by recency | identical blocks always produce byte-identical summaries; determinism matters more than eviction here |
@@ -295,8 +296,8 @@ Honest list — each is a deliberate scope boundary, not an oversight:
 
 | Path | Responsibility |
 |---|---|
-| `server/main.py`, `server/routes/` | FastAPI app, WS + REST + SSE, static UI |
-| `server/dependencies.py` | checkpointer wiring, rolling token telemetry |
+| `server/main.py`, `server/routes/` | FastAPI app, WebSocket + REST, static UI |
+| `server/dependencies.py` | rolling token telemetry |
 | `engine/graph.py` | graph build, stream runner, branch seeding |
 | `engine/state.py` | `AgentState` schema |
 | `engine/nodes/` | planner, agent (streaming), tools (dispatch), evaluator/recovery |
@@ -306,4 +307,4 @@ Honest list — each is a deliberate scope boundary, not an oversight:
 | `tools/security.py` | path jail, AST gate, DLP masking |
 | `benchmarks/` | context-pruning token benchmark |
 | `tests/` | 80 tests: engine, pruner, RAG, security, config, benchmark invariants |
-| `web_ui/` | SVG tree canvas, WS client, Shadcn-style theme |
+| `web_ui/` | SVG tree canvas, WS client, custom CSS theme |
